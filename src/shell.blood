@@ -28,6 +28,7 @@ pub struct BrowserState {
     pub fullscreen: bool
     pub site_popover_open: bool
     pub tab_ctx_index: Option<u64>
+    pub link_ctx_url: Option<str>
     pub autocomplete_open: bool
     pub autocomplete_items: Vec<blue_blood.commander.CommanderEntry>
     pub toast_text: str
@@ -75,6 +76,7 @@ pub fn BrowserState.new() -> BrowserState {
         fullscreen: false
         site_popover_open: false
         tab_ctx_index: .None
+        link_ctx_url: .None
         autocomplete_open: false
         autocomplete_items: []
         toast_text: ""
@@ -1332,8 +1334,77 @@ pub fn on_with_net(
                 let _ = s.tabs.switch_to(index)
                 sync_omnibox_from_active(mut s)
                 s.tab_ctx_index = .Some(index)
+                s.link_ctx_url = .None
                 s.site_popover_open = false
                 s.autocomplete_open = false
+            }
+        }
+        .OpenLinkContextMenu { url } => {
+            s.link_ctx_url = .Some(url)
+            s.tab_ctx_index = .None
+            s.site_popover_open = false
+            s.autocomplete_open = false
+        }
+        .OpenUrlInNewTab { url, container } => {
+            s.link_ctx_url = .None
+            let resolved = resolve_with_shields(mut s, url)
+            let dest = resolved.url.clone()
+            let _ = s.tabs.open_tab(move resolved, container)
+            sync_omnibox_from_active(mut s)
+            s.status_note = "Opened link in ${container.label()} tab: $dest"
+            s.toast_text = "Opened in ${container.label()} tab"
+            cmds.after(std.time.millis(2000), .DismissToast)
+            maybe_dispatch_live_fetch(mut s, mut cmds, false)
+        }
+        .FormInputEdited { node_id, text } => {
+            let idx = s.tabs.active_index
+            if idx < s.tabs.tabs.len() {
+                let updated = for i in 0..s.tabs.tabs[idx].form_inputs.len() {
+                    let (nid, _) = s.tabs.tabs[idx].form_inputs[i]
+                    if nid == node_id {
+                        s.tabs.tabs[idx].form_inputs[i] = (node_id, text.clone())
+                        break true
+                    }
+                } else {
+                    false
+                }
+                if !updated && s.tabs.tabs[idx].form_inputs.len() < 64 {
+                    s.tabs.tabs[idx].form_inputs.push((node_id, move text))
+                }
+            }
+        }
+        .SubmitPageForm { form_node } => {
+            let idx = s.tabs.active_index
+            if idx < s.tabs.tabs.len() {
+                let target_url = blue_blood.render.page_view.build_form_get_url(
+                    s.tabs.tabs[idx].dom,
+                    form_node,
+                    s.tabs.tabs[idx].form_inputs.view_of(),
+                )
+                let resolved = resolve_with_shields(mut s, target_url)
+                let dest = resolved.url.clone()
+                s.tabs.navigate_active(move resolved)
+                sync_omnibox_from_active(mut s)
+                s.status_note = "Submitted form to $dest"
+                maybe_dispatch_live_fetch(mut s, mut cmds, false)
+            }
+        }
+        .ToggleDetailsNode { node_id } => {
+            let idx = s.tabs.active_index
+            if idx < s.tabs.tabs.len() {
+                let next_open: Vec<u32> = []
+                let existed: bool = false
+                for nid in s.tabs.tabs[idx].open_details {
+                    if nid == node_id {
+                        existed = true
+                    } else {
+                        next_open.push(nid)
+                    }
+                }
+                if !existed && next_open.len() < 64 {
+                    next_open.push(node_id)
+                }
+                s.tabs.tabs[idx].open_details = move next_open
             }
         }
         .CloseAllOverlays => {
@@ -1341,6 +1412,7 @@ pub fn on_with_net(
             s.commander.open = false
             s.site_popover_open = false
             s.tab_ctx_index = .None
+            s.link_ctx_url = .None
             s.autocomplete_open = false
         }
         .PickAutocomplete { url } => {

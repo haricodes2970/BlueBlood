@@ -1,0 +1,837 @@
+namespace blue_blood.render.page_view
+
+const MAX_RENDER_DEPTH: u64 = 12
+const MAX_RENDER_BUDGET: u64 = 180
+
+priv fn hex_digit(v: u8) -> u8 {
+    if v < 10 { '0' + v } else { 'A' + (v - 10) }
+}
+
+priv fn url_encode_component(raw: str) -> str {
+    let b: [u8] = raw
+    let out = std.bytes.Bytes.with_capacity(b.len() + 16)
+    for i in 0..b.len() {
+        let ch = b[i]
+        let is_alpha = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+        let is_digit = ch >= '0' && ch <= '9'
+        if is_alpha || is_digit || ch == '-' || ch == '_' || ch == '.' || ch == '~' {
+            out.push_byte(ch)
+        } else if ch == ' ' {
+            out.push_byte('+')
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex_digit((ch >> 4) & 15))
+            out.push_byte(hex_digit(ch & 15))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn lookup_form_input_val(form_inputs: [(u32, str)], node_id: u32, default_val: str) -> str {
+    for pair in form_inputs {
+        let (nid, val) = pair
+        if nid == node_id {
+            return val.clone()
+        }
+    }
+    default_val.clone()
+}
+
+priv fn is_details_open(open_details: [u32], node_id: u32) -> bool {
+    for nid in open_details {
+        if nid == node_id {
+            return true
+        }
+    }
+    false
+}
+
+/// Construct a percent-encoded GET URL for an HTML `<form>` node and its descendant `<input>` fields.
+pub fn build_form_get_url(
+    dom: blue_blood.dom.tree.DomTree,
+    form_node: u32,
+    form_inputs: [(u32, str)],
+) -> str {
+    let f_ix = form_node.to_u64()
+    if f_ix >= dom.nodes.len() {
+        return dom.base_url.clone()
+    }
+    let action = if dom.nodes[f_ix].href.is_empty() {
+        dom.base_url.clone()
+    } else {
+        dom.nodes[f_ix].href.clone()
+    }
+
+    // Iterative DFS over descendants of `form_node` to collect named input fields in document order.
+    let stack: Vec<u32> = [form_node]
+    let qs = std.bytes.Bytes.with_capacity(128)
+    let param_count: u64 = 0
+
+    while !stack.is_empty() {
+        let cur = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        let ix = cur.to_u64()
+        if ix >= dom.nodes.len() {
+            continue
+        }
+        let node = dom.nodes[ix]
+        if node.kind is .Element { tag: .Input } {
+            let ty = node.input_type
+            let is_btn = ty == "submit" || ty == "button" || ty == "reset"
+            if !is_btn && !node.name_attr.is_empty() {
+                let raw_val = lookup_form_input_val(form_inputs, cur, node.value_attr)
+                if param_count > 0 {
+                    qs.push_byte('&')
+                }
+                qs.push_str(url_encode_component(node.name_attr))
+                qs.push_byte('=')
+                qs.push_str(url_encode_component(raw_val))
+                param_count += 1
+            }
+        }
+        // Push children in reverse sibling order so left-to-right order pops first.
+        let rev: Vec<u32> = []
+        let ch = node.first_child
+        while ch != blue_blood.dom.tree.NO_NODE && rev.len() < 64 {
+            rev.push(ch)
+            let cix = ch.to_u64()
+            if cix >= dom.nodes.len() {
+                break
+            }
+            ch = dom.nodes[cix].next_sibling
+        }
+        let k = rev.len()
+        while k > 0 {
+            k -= 1
+            stack.push(rev[k])
+        }
+    }
+
+    let query = qs.to_str() ?? ""
+    if query.is_empty() {
+        return action
+    }
+    if action.contains("?") {
+        "$action&$query"
+    } else {
+        "$action?$query"
+    }
+}
+
+priv fn collect_subtree_text(dom: blue_blood.dom.tree.DomTree, root: u32, max_chars: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(128)
+    let stack: Vec<u32> = [root]
+    let visited: u64 = 0
+    while !stack.is_empty() && visited < 96 && out.len() < max_chars {
+        let cur = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        visited += 1
+        let ix = cur.to_u64()
+        if ix >= dom.nodes.len() {
+            continue
+        }
+        let node = dom.nodes[ix]
+        if node.kind is .Text {
+            if !node.text.is_empty() {
+                if out.len() > 0 {
+                    out.push_byte(' ')
+                }
+                out.push_str(node.text)
+            }
+            continue
+        }
+        let rev: Vec<u32> = []
+        let ch = node.first_child
+        while ch != blue_blood.dom.tree.NO_NODE && rev.len() < 48 {
+            rev.push(ch)
+            let cix = ch.to_u64()
+            if cix >= dom.nodes.len() { break }
+            ch = dom.nodes[cix].next_sibling
+        }
+        let k = rev.len()
+        while k > 0 {
+            k -= 1
+            stack.push(rev[k])
+        }
+    }
+    let s = (out.to_str() ?? "").trim()
+    if s.len() > max_chars { s[0..max_chars].clone() } else { s }
+}
+
+priv fn is_node_hidden(styles: blue_blood.css.cascade.StyleTree, ix: u64) -> bool {
+    if ix >= styles.styles.len() {
+        return false
+    }
+    let st = styles.styles[ix]
+    (st.display is .None) || st.visibility_hidden || st.hidden_sr || st.hidden_by_shields
+}
+
+priv fn fit_img_size(w: u32, h: u32, max_w: f32, max_h: f32) -> ui.Size {
+    let fw = if w == 0 { 1.0 } else { w.to_f32() }
+    let fh = if h == 0 { 1.0 } else { h.to_f32() }
+    let sw = if fw > max_w { max_w / fw } else { 1.0 }
+    let sh = if fh > max_h { max_h / fh } else { 1.0 }
+    let sc = if sw < sh { sw } else { sh }
+    ui.Size { w: fw * sc, h: fh * sc }
+}
+
+priv fn rgba_to_ui(c: svg.Rgba8) -> ui.Color {
+    ui.Color.srgb(c.r, c.g, c.b, c.a.to_f32() / 255.0)
+}
+
+priv struct PageStyles {
+    h1: ui.StyleId
+    h2: ui.StyleId
+    h3: ui.StyleId
+    body: ui.StyleId
+    bold: ui.StyleId
+    meta: ui.StyleId
+    link: ui.StyleId
+    nav_bar: ui.StyleId
+    nav_chip: ui.StyleId
+    code_box: ui.StyleId
+    code_txt: ui.StyleId
+    quote_box: ui.StyleId
+    quote_bar: ui.StyleId
+    rule: ui.StyleId
+    img_frame: ui.StyleId
+    table_box: ui.StyleId
+    th_row: ui.StyleId
+    td_row: ui.StyleId
+    details_box: ui.StyleId
+    summary_btn: ui.StyleId
+    form_box: ui.StyleId
+    input_field: ui.StyleId
+    submit_btn: ui.StyleId
+    badge_pill: ui.StyleId
+}
+
+priv fn find_body_root(dom: blue_blood.dom.tree.DomTree) -> u32 {
+    for i in 0..dom.nodes.len() {
+        if dom.nodes[i].kind is .Element { tag: .Body } {
+            return i.to_u32()
+        }
+    }
+    0
+}
+
+priv fn draw_horizontal_nav(
+    dom: blue_blood.dom.tree.DomTree,
+    styles: blue_blood.css.cascade.StyleTree,
+    nav_node: u32,
+    ps: PageStyles,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    let links: Vec<(u32, str, str)> = []
+    let stack: Vec<u32> = [nav_node]
+    let visited: u64 = 0
+    while !stack.is_empty() && links.len() < 8 && visited < 128 {
+        let cur = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        visited += 1
+        let ix = cur.to_u64()
+        if ix >= dom.nodes.len() || is_node_hidden(styles, ix) {
+            continue
+        }
+        let node = dom.nodes[ix]
+        if node.kind is .Element { tag: .A } {
+            if !node.href.is_empty() {
+                let lbl = collect_subtree_text(dom, cur, 32)
+                if !lbl.is_empty() {
+                    links.push((cur, lbl, node.href.clone()))
+                }
+            }
+            continue
+        }
+        let rev: Vec<u32> = []
+        let ch = node.first_child
+        while ch != blue_blood.dom.tree.NO_NODE && rev.len() < 32 {
+            rev.push(ch)
+            let cix = ch.to_u64()
+            if cix >= dom.nodes.len() { break }
+            ch = dom.nodes[cix].next_sibling
+        }
+        let k = rev.len()
+        while k > 0 {
+            k -= 1
+            stack.push(rev[k])
+        }
+    }
+    if links.is_empty() {
+        return
+    }
+    v.row("pv_nav_$nav_node", ui.Box { style: ps.nav_bar, w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        for j in 0..links.len() {
+            let (lid, lbl, href) = links[j]
+            v.button_box(
+                "pv_nl_${nav_node}_$lid",
+                lbl,
+                .Hug,
+                .Fixed { pt: 28.0 },
+                ps.nav_chip,
+                .QuickNavigate { raw: href.clone() },
+            )
+            v.on_right_click(.OpenLinkContextMenu { url: href.clone() })
+        }
+    }
+}
+
+priv fn draw_table_node(
+    dom: blue_blood.dom.tree.DomTree,
+    styles: blue_blood.css.cascade.StyleTree,
+    table_node: u32,
+    ps: PageStyles,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    let rows: Vec<u32> = []
+    let stack: Vec<u32> = [table_node]
+    let visited: u64 = 0
+    while !stack.is_empty() && rows.len() < 24 && visited < 256 {
+        let cur = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        visited += 1
+        let ix = cur.to_u64()
+        if ix >= dom.nodes.len() || is_node_hidden(styles, ix) {
+            continue
+        }
+        let node = dom.nodes[ix]
+        if node.kind is .Element { tag: .Tr } {
+            rows.push(cur)
+            continue
+        }
+        let rev: Vec<u32> = []
+        let ch = node.first_child
+        while ch != blue_blood.dom.tree.NO_NODE && rev.len() < 48 {
+            rev.push(ch)
+            let cix = ch.to_u64()
+            if cix >= dom.nodes.len() { break }
+            ch = dom.nodes[cix].next_sibling
+        }
+        let k = rev.len()
+        while k > 0 {
+            k -= 1
+            stack.push(rev[k])
+        }
+    }
+    if rows.is_empty() {
+        return
+    }
+    v.col("pv_tbl_$table_node", ui.Box { style: ps.table_box, w: .Fill, gap: 2.0 }) { mut v =>
+        for r_i in 0..rows.len() {
+            let tr_id = rows[r_i]
+            let cells: Vec<(bool, str)> = []
+            let ch = dom.nodes[tr_id.to_u64()].first_child
+            while ch != blue_blood.dom.tree.NO_NODE && cells.len() < 6 {
+                let cix = ch.to_u64()
+                if cix >= dom.nodes.len() { break }
+                let cn = dom.nodes[cix]
+                if cn.kind is .Element { tag: .Th } {
+                    cells.push((true, collect_subtree_text(dom, ch, 80)))
+                } else if cn.kind is .Element { tag: .Td } {
+                    cells.push((false, collect_subtree_text(dom, ch, 120)))
+                }
+                ch = cn.next_sibling
+            }
+            if cells.is_empty() {
+                continue
+            }
+            let (first_is_th, _) = cells[0]
+            let row_st = if first_is_th { ps.th_row } else { ps.td_row }
+            v.row("pv_tr_${table_node}_$r_i", ui.Box { style: row_st, w: .Fill, gap: 12.0, align: .Center }) { mut v =>
+                for c_i in 0..cells.len() {
+                    let (is_th, txt) = cells[c_i]
+                    v.col("pv_tc_${tr_id}_$c_i", ui.Box { w: .Fill }) { mut v =>
+                        v.text("pv_tct_${tr_id}_$c_i", txt, if is_th { ps.bold } else { ps.body })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_form_node(
+    dom: blue_blood.dom.tree.DomTree,
+    styles: blue_blood.css.cascade.StyleTree,
+    form_node: u32,
+    form_inputs: [(u32, str)],
+    ps: PageStyles,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    let controls: Vec<u32> = []
+    let stack: Vec<u32> = [form_node]
+    let visited: u64 = 0
+    while !stack.is_empty() && controls.len() < 12 && visited < 128 {
+        let cur = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        visited += 1
+        let ix = cur.to_u64()
+        if ix >= dom.nodes.len() || is_node_hidden(styles, ix) {
+            continue
+        }
+        let node = dom.nodes[ix]
+        if node.kind is .Element { tag } {
+            if tag is .Input {
+                if node.input_type != "hidden" {
+                    controls.push(cur)
+                }
+                continue
+            }
+            if tag is .Button {
+                controls.push(cur)
+                continue
+            }
+        }
+        let rev: Vec<u32> = []
+        let ch = node.first_child
+        while ch != blue_blood.dom.tree.NO_NODE && rev.len() < 32 {
+            rev.push(ch)
+            let cix = ch.to_u64()
+            if cix >= dom.nodes.len() { break }
+            ch = dom.nodes[cix].next_sibling
+        }
+        let k = rev.len()
+        while k > 0 {
+            k -= 1
+            stack.push(rev[k])
+        }
+    }
+    if controls.is_empty() {
+        return
+    }
+    let has_submit: bool = false
+    v.row("pv_form_$form_node", ui.Box { style: ps.form_box, w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        for cid in controls {
+            let cn = dom.nodes[cid.to_u64()]
+            if cn.kind is .Element { tag: .Input } {
+                if cn.input_type == "submit" {
+                    has_submit = true
+                    let btn_lbl = if cn.value_attr.is_empty() { "Submit" } else { cn.value_attr }
+                    v.button_box("pv_fsub_$cid", btn_lbl, .Hug, .Fixed { pt: 32.0 }, ps.submit_btn, .SubmitPageForm { form_node })
+                } else {
+                    let ph = if !cn.placeholder.is_empty() {
+                        cn.placeholder
+                    } else if !cn.name_attr.is_empty() {
+                        cn.name_attr
+                    } else {
+                        "Enter value..."
+                    }
+                    let cur_val = lookup_form_input_val(form_inputs, cid, cn.value_attr)
+                    v.field(
+                        "pv_fin_$cid",
+                        ph,
+                        cur_val,
+                        ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: ps.input_field },
+                    ) { move next => blue_blood.msg.Msg.FormInputEdited { node_id: cid, text: move next } }
+                }
+            } else if cn.kind is .Element { tag: .Button } {
+                has_submit = true
+                let raw_lbl = collect_subtree_text(dom, cid, 40)
+                let btn_lbl = if raw_lbl.is_empty() { "Submit" } else { raw_lbl }
+                v.button_box("pv_fbtn_$cid", btn_lbl, .Hug, .Fixed { pt: 32.0 }, ps.submit_btn, .SubmitPageForm { form_node })
+            }
+        }
+        if !has_submit {
+            v.button_box("pv_fgo_$form_node", "Go", .Hug, .Fixed { pt: 32.0 }, ps.submit_btn, .SubmitPageForm { form_node })
+        }
+    }
+}
+
+priv fn render_node(
+    dom: blue_blood.dom.tree.DomTree,
+    styles: blue_blood.css.cascade.StyleTree,
+    container: blue_blood.tabs.ContainerKind,
+    form_inputs: [(u32, str)],
+    open_details: [u32],
+    gpu_textures: blue_blood.paint.gpu_textures.GpuTextureLedger,
+    ps: PageStyles,
+    node_id: u32,
+    depth: u64,
+    mut budget: u64,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    if depth > MAX_RENDER_DEPTH || budget == 0 {
+        return
+    }
+    let ix = node_id.to_u64()
+    if ix >= dom.nodes.len() || is_node_hidden(styles, ix) {
+        return
+    }
+    let node = dom.nodes[ix]
+    match node.kind {
+        .Text => {
+            if !node.text.is_empty() {
+                budget -= 1
+                v.text("pv_tx_$node_id", node.text, ps.body)
+            }
+        }
+        .Document => {
+            let ch = node.first_child
+            while ch != blue_blood.dom.tree.NO_NODE && budget > 0 {
+                render_node(dom, styles, container, form_inputs, open_details, gpu_textures, ps, ch, depth + 1, mut budget, mut v)
+                let cix = ch.to_u64()
+                if cix >= dom.nodes.len() { break }
+                ch = dom.nodes[cix].next_sibling
+            }
+        }
+        .Element { tag } => {
+            match tag {
+                .Head | .Title => ()
+                .Header | .Nav => {
+                    budget -= 1
+                    draw_horizontal_nav(dom, styles, node_id, ps, mut v)
+                }
+                .Table => {
+                    budget -= 1
+                    draw_table_node(dom, styles, node_id, ps, mut v)
+                }
+                .Form => {
+                    budget -= 1
+                    draw_form_node(dom, styles, node_id, form_inputs, ps, mut v)
+                }
+                .Details => {
+                    budget -= 1
+                    let opened = is_details_open(open_details, node_id)
+                    let sum_text: str = "Details"
+                    let ch = node.first_child
+                    while ch != blue_blood.dom.tree.NO_NODE {
+                        let cix = ch.to_u64()
+                        if cix >= dom.nodes.len() { break }
+                        if dom.nodes[cix].kind is .Element { tag: .Summary } {
+                            let s = collect_subtree_text(dom, ch, 120)
+                            if !s.is_empty() { sum_text = move s }
+                            break
+                        }
+                        ch = dom.nodes[cix].next_sibling
+                    }
+                    let prefix = if opened { "▾  " } else { "▸  " }
+                    v.col("pv_det_$node_id", ui.Box { style: ps.details_box, w: .Fill, gap: 8.0 }) { mut v =>
+                        v.button_box("pv_sum_$node_id", "$prefix$sum_text", .Fill, .Fixed { pt: 30.0 }, ps.summary_btn, .ToggleDetailsNode { node_id })
+                        if opened {
+                            let dch = node.first_child
+                            while dch != blue_blood.dom.tree.NO_NODE && budget > 0 {
+                                let dcix = dch.to_u64()
+                                if dcix >= dom.nodes.len() { break }
+                                if !(dom.nodes[dcix].kind is .Element { tag: .Summary }) {
+                                    render_node(dom, styles, container, form_inputs, open_details, gpu_textures, ps, dch, depth + 1, mut budget, mut v)
+                                }
+                                dch = dom.nodes[dcix].next_sibling
+                            }
+                        }
+                    }
+                }
+                .H1 | .H2 | .H3 | .H4 | .H5 | .H6 => {
+                    let txt = collect_subtree_text(dom, node_id, 400)
+                    if !txt.is_empty() {
+                        budget -= 1
+                        let hst = if tag is .H1 { ps.h1 } else if tag is .H2 { ps.h2 } else { ps.h3 }
+                        v.text("pv_h_$node_id", txt, hst)
+                    }
+                }
+                .P | .Figcaption => {
+                    // If paragraph contains interactive links/images alongside text, walk children; otherwise render flat text.
+                    let has_link_or_img: bool = false
+                    let pch = node.first_child
+                    while pch != blue_blood.dom.tree.NO_NODE {
+                        let pix = pch.to_u64()
+                        if pix >= dom.nodes.len() { break }
+                        if dom.nodes[pix].kind is .Element { tag: .A | .Img } {
+                            has_link_or_img = true
+                            break
+                        }
+                        pch = dom.nodes[pix].next_sibling
+                    }
+                    if has_link_or_img {
+                        v.col("pv_pc_$node_id", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                            let c = node.first_child
+                            while c != blue_blood.dom.tree.NO_NODE && budget > 0 {
+                                render_node(dom, styles, container, form_inputs, open_details, gpu_textures, ps, c, depth + 1, mut budget, mut v)
+                                let cix = c.to_u64()
+                                if cix >= dom.nodes.len() { break }
+                                c = dom.nodes[cix].next_sibling
+                            }
+                        }
+                    } else {
+                        let txt = collect_subtree_text(dom, node_id, 900)
+                        if !txt.is_empty() {
+                            budget -= 1
+                            v.text("pv_p_$node_id", txt, ps.body)
+                        }
+                    }
+                }
+                .Li => {
+                    let txt = collect_subtree_text(dom, node_id, 600)
+                    if !txt.is_empty() {
+                        budget -= 1
+                        v.col("pv_li_$node_id", ui.Box { pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+                            v.text("pv_lit_$node_id", "•  $txt", ps.body)
+                        }
+                    }
+                }
+                .Pre => {
+                    let txt = collect_subtree_text(dom, node_id, 1200)
+                    if !txt.is_empty() {
+                        budget -= 1
+                        v.col("pv_pre_$node_id", ui.Box { style: ps.code_box, w: .Fill }) { mut v =>
+                            v.text("pv_pret_$node_id", txt, ps.code_txt)
+                        }
+                    }
+                }
+                .Blockquote => {
+                    let txt = collect_subtree_text(dom, node_id, 900)
+                    if !txt.is_empty() {
+                        budget -= 1
+                        v.row("pv_bq_$node_id", ui.Box { style: ps.quote_box, w: .Fill, gap: 10.0 }) { mut v =>
+                            v.rect("pv_bqb_$node_id", ui.Box { style: ps.quote_bar, w: .Fixed { pt: 3.0 }, h: .Fill })
+                            v.text("pv_bqt_$node_id", txt, ps.body)
+                        }
+                    }
+                }
+                .A => {
+                    let txt = collect_subtree_text(dom, node_id, 160)
+                    let lbl = if !txt.is_empty() { txt } else { node.href.clone() }
+                    if !lbl.is_empty() && !node.href.is_empty() {
+                        budget -= 1
+                        v.button_box("pv_a_$node_id", lbl, .Hug, .Hug, ps.link, .QuickNavigate { raw: node.href.clone() })
+                        v.on_right_click(.OpenLinkContextMenu { url: node.href.clone() })
+                    }
+                }
+                .Img => {
+                    budget -= 1
+                    let gkey = blue_blood.paint.gpu_textures.make_cache_key(container, node.href)
+                    if !node.href.is_empty() && (gpu_textures.lookup(gkey) is .Some((img_id, iw, ih))) {
+                        let fitted = fit_img_size(iw, ih, 720.0, 420.0)
+                        v.col("pv_img_$node_id", ui.Box { gap: 4.0 }) { mut v =>
+                            v.image_styled("pv_im_$node_id", fitted, img_id, ps.img_frame)
+                            if !node.text.is_empty() {
+                                v.text("pv_imc_$node_id", node.text, ps.meta)
+                            }
+                        }
+                    } else if !node.text.is_empty() {
+                        v.row("pv_ialt_$node_id", ui.Box { style: ps.badge_pill, w: .Hug, h: .Hug }) { mut v =>
+                            v.text("pv_ialtt_$node_id", "IMAGE: ${node.text}", ps.meta)
+                        }
+                    }
+                }
+                .Hr => {
+                    budget -= 1
+                    v.rect("pv_hr_$node_id", ui.Box { style: ps.rule, w: .Fill, h: .Fixed { pt: 1.0 } })
+                }
+                .Strong => {
+                    let txt = collect_subtree_text(dom, node_id, 240)
+                    if !txt.is_empty() {
+                        budget -= 1
+                        v.text("pv_st_$node_id", txt, ps.bold)
+                    }
+                }
+                _ => {
+                    // Check computed CSS for Flex Row or styled surface box.
+                    let use_row: bool = false
+                    let box_st = ui.StyleId.none()
+                    let gap_pt: f32 = 8.0
+                    let just = ui.Justify.Start
+                    let aln = ui.Align.Start
+                    if ix < styles.styles.len() {
+                        let cs = styles.styles[ix]
+                        if (cs.display is .Flex) && (cs.flex_dir is .Row) {
+                            use_row = true
+                            gap_pt = if cs.gap_px > 0.0 { cs.gap_px } else { 10.0 }
+                            just = match cs.justify {
+                                .Center => .Center
+                                .End => .End
+                                .SpaceBetween => .SpaceBetween
+                                .Start => .Start
+                            }
+                            aln = match cs.align_items {
+                                .Center => .Center
+                                .End => .End
+                                .Start | .Stretch => .Start
+                            }
+                        }
+                        if cs.has_bg || cs.border_px > 0.0 || cs.padding_px > 0.0 || cs.padding_x_px > 0.0 {
+                            let py = if cs.padding_px > 0.0 { cs.padding_px } else { 8.0 }
+                            let px = if cs.padding_x_px > 0.0 { cs.padding_x_px } else { py }
+                            box_st = v.style(ui.Style {
+                                pad: ui.Insets.xy(px, py)
+                                corners: .Rounded
+                                radius: if cs.radius_px > 0.0 { cs.radius_px } else { 8.0 }
+                                bg: if cs.has_bg { .Some(rgba_to_ui(cs.bg)) } else { .None }
+                                border_w: cs.border_px
+                                border: if cs.border_px > 0.0 { .Some(rgba_to_ui(cs.border_color)) } else { .None }
+                            })
+                        }
+                    }
+
+                    if use_row {
+                        v.row("pv_fr_$node_id", ui.Box { style: box_st, w: .Fill, gap: gap_pt, justify: just, align: aln }) { mut v =>
+                            let c = node.first_child
+                            while c != blue_blood.dom.tree.NO_NODE && budget > 0 {
+                                render_node(dom, styles, container, form_inputs, open_details, gpu_textures, ps, c, depth + 1, mut budget, mut v)
+                                let cix = c.to_u64()
+                                if cix >= dom.nodes.len() { break }
+                                c = dom.nodes[cix].next_sibling
+                            }
+                        }
+                    } else if !(box_st == ui.StyleId.none()) {
+                        v.col("pv_bc_$node_id", ui.Box { style: box_st, w: .Fill, gap: 8.0 }) { mut v =>
+                            let c = node.first_child
+                            while c != blue_blood.dom.tree.NO_NODE && budget > 0 {
+                                render_node(dom, styles, container, form_inputs, open_details, gpu_textures, ps, c, depth + 1, mut budget, mut v)
+                                let cix = c.to_u64()
+                                if cix >= dom.nodes.len() { break }
+                                c = dom.nodes[cix].next_sibling
+                            }
+                        }
+                    } else {
+                        let c = node.first_child
+                        while c != blue_blood.dom.tree.NO_NODE && budget > 0 {
+                            render_node(dom, styles, container, form_inputs, open_details, gpu_textures, ps, c, depth + 1, mut budget, mut v)
+                            let cix = c.to_u64()
+                            if cix >= dom.nodes.len() { break }
+                            c = dom.nodes[cix].next_sibling
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Render an external webpage directly from its flat `DomTree` + `StyleTree` + live `GpuTextureLedger`.
+pub fn draw_styled_page(
+    tab: blue_blood.tabs.Tab,
+    gpu_textures: blue_blood.paint.gpu_textures.GpuTextureLedger,
+    p: blue_blood.theme.tokens.ThemePalette,
+    zoom: f32,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    let ps = PageStyles {
+        h1: v.style(ui.Style { font: ui.Font.sized(24.0 * zoom, 3u8), color: .Some(p.text_primary) })
+        h2: v.style(ui.Style { font: ui.Font.sized(19.0 * zoom, 2u8), color: .Some(p.text_primary) })
+        h3: v.style(ui.Style { font: ui.Font.sized(16.0 * zoom, 2u8), color: .Some(p.accent_hi) })
+        body: v.style(ui.Style { font: ui.Font.sized(14.5 * zoom, 0u8), color: .Some(p.text_secondary) })
+        bold: v.style(ui.Style { font: ui.Font.sized(14.5 * zoom, 2u8), color: .Some(p.text_primary) })
+        meta: v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(p.text_muted) })
+        link: v.style(ui.Style {
+            pad: ui.Insets.xy(6.0, 3.0)
+            corners: .Rounded
+            radius: 6.0
+            hover_bg: .Some(p.accent_tint)
+            pressed_bg: .Some(p.pressed_bg)
+            color: .Some(p.accent_hi)
+            hover_color: .Some(p.text_primary)
+            font: ui.Font.sized(14.0 * zoom, 1u8)
+        })
+        nav_bar: v.style(ui.Style {
+            pad: ui.Insets.xy(10.0, 6.0)
+            corners: .Rounded
+            radius: 10.0
+            bg: .Some(p.surface_alt)
+            border_w: 1.0
+            border: .Some(p.border_subtle)
+        })
+        nav_chip: v.style(blue_blood.theme.tokens.ghost_pill_style(p))
+        code_box: v.style(ui.Style {
+            pad: ui.Insets.xy(14.0, 10.0)
+            corners: .Rounded
+            radius: 8.0
+            bg: .Some(p.surface_alt)
+            border_w: 1.0
+            border: .Some(p.border_subtle)
+        })
+        code_txt: v.style(ui.Style {
+            font: ui.Font.sized(13.0 * zoom, 4u8)
+            color: .Some(if p.dark { ui.Color.srgb(142, 224, 240, 1.0) } else { ui.Color.srgb(20, 86, 128, 1.0) })
+        })
+        quote_box: v.style(ui.Style {
+            pad: ui.Insets.xy(14.0, 10.0)
+            corners: .Rounded
+            radius: 8.0
+            bg: .Some(p.surface_alt)
+            border_w: 1.0
+            border: .Some(p.border_subtle)
+        })
+        quote_bar: v.style(ui.Style { corners: .Capsule, bg: .Some(p.accent_hi) })
+        rule: v.style(ui.Style { bg: .Some(p.border_subtle) })
+        img_frame: v.style(ui.Style {
+            corners: .Rounded
+            radius: 10.0
+            bg: .Some(p.surface_bg)
+            border_w: 1.0
+            border: .Some(p.border_strong)
+        })
+        table_box: v.style(ui.Style {
+            pad: ui.Insets.all(6.0)
+            corners: .Rounded
+            radius: 10.0
+            bg: .Some(p.surface_bg)
+            border_w: 1.0
+            border: .Some(p.border_subtle)
+        })
+        th_row: v.style(ui.Style {
+            pad: ui.Insets.xy(10.0, 8.0)
+            corners: .Rounded
+            radius: 6.0
+            bg: .Some(p.surface_alt)
+        })
+        td_row: v.style(ui.Style {
+            pad: ui.Insets.xy(10.0, 7.0)
+            border_w: 1.0
+            border: .Some(p.border_subtle)
+        })
+        details_box: v.style(ui.Style {
+            pad: ui.Insets.xy(12.0, 8.0)
+            corners: .Rounded
+            radius: 10.0
+            bg: .Some(p.surface_alt)
+            border_w: 1.0
+            border: .Some(p.border_subtle)
+        })
+        summary_btn: v.style(ui.Style {
+            pad: ui.Insets.xy(8.0, 4.0)
+            corners: .Rounded
+            radius: 6.0
+            hover_bg: .Some(p.hover_bg)
+            color: .Some(p.text_primary)
+            font: ui.Font.sized(14.0 * zoom, 2u8)
+        })
+        form_box: v.style(ui.Style {
+            pad: ui.Insets.xy(12.0, 10.0)
+            corners: .Rounded
+            radius: 12.0
+            bg: .Some(p.surface_bg)
+            border_w: 1.0
+            border: .Some(p.border_strong)
+        })
+        input_field: v.style(ui.Style {
+            pad: ui.Insets.xy(10.0, 6.0)
+            corners: .Rounded
+            radius: 8.0
+            bg: .Some(p.surface_alt)
+            border_w: 1.0
+            border: .Some(p.border_subtle)
+            color: .Some(p.text_primary)
+            caret_ink: .Some(p.accent_hi)
+            font: ui.Font.sized(13.5, 0u8)
+        })
+        submit_btn: v.style(blue_blood.theme.tokens.primary_pill_style(p))
+        badge_pill: v.style(blue_blood.theme.tokens.tone_badge_style(p, p.text_secondary))
+    }
+
+    let root = find_body_root(tab.dom)
+    let budget: u64 = MAX_RENDER_BUDGET
+    v.col("pv_styled_root", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+        render_node(
+            tab.dom,
+            tab.styles,
+            tab.container,
+            tab.form_inputs.view_of(),
+            tab.open_details.view_of(),
+            gpu_textures,
+            ps,
+            root,
+            0,
+            mut budget,
+            mut v,
+        )
+    }
+}

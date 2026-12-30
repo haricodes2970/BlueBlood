@@ -943,7 +943,9 @@ priv fn draw_external_viewport(
                 )
             }
 
-            if doc.blocks.is_empty() {
+            if !active_tab.reader_mode && !find_state.open && active_tab.dom.nodes.len() > 1 {
+                blue_blood.render.page_view.draw_styled_page(active_tab, gpu_textures, p, z, mut v)
+            } else if doc.blocks.is_empty() {
                 let direct_img_key = blue_blood.paint.gpu_textures.make_cache_key(active_tab.container, active_tab.url)
                 if gpu_textures.lookup(direct_img_key) is .Some((img_id, iw, ih)) {
                     let fitted = fit_image_display_size(iw, ih, 760.0, 520.0)

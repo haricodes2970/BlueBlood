@@ -62,6 +62,8 @@ pub struct Tab {
     pub favicon_key: str = ""
     pub external_css_count: u64 = 0
     pub loaded_images_count: u64 = 0
+    pub form_inputs: Vec<(u32, str)> = []
+    pub open_details: Vec<u32> = []
     pub dom: blue_blood.dom.tree.DomTree
     pub styles: blue_blood.css.cascade.StyleTree
     pub layout: blue_blood.layout.box_tree.LayoutTree
@@ -479,6 +481,8 @@ pub fn TabManager.navigate_active(mut mgr: TabManager, move resolved: blue_blood
     mgr.tabs[idx].favicon_key = ""
     mgr.tabs[idx].external_css_count = 0
     mgr.tabs[idx].loaded_images_count = 0
+    mgr.tabs[idx].form_inputs = []
+    mgr.tabs[idx].open_details = []
     mgr.tabs[idx].dom = move next_dom
     mgr.tabs[idx].styles.clear()
     mgr.tabs[idx].layout.clear()

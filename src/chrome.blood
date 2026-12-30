@@ -589,6 +589,21 @@ pub fn draw_floating_overlays(s: blue_blood.shell.BrowserState, mut v: ui.View<b
         }
     }
 
+    // 3b. Native Right-Click Link Context Menu (`v.on_right_click` on webpage links).
+    if s.link_ctx_url is .Some(link_u) {
+        v.col("ov_lctx_wrap", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 24.0, top: 140.0, right: 24.0, bottom: 0.0 } }) { mut v =>
+            v.col("ov_lctx_panel", ui.Box { style: ov_panel, w: .Fixed { pt: 300.0 }, gap: 5.0 }) { mut v =>
+                v.text("lctx_hd", "Link Actions", head_st)
+                v.text("lctx_url", clip_tab_title(link_u, 44), sub_st)
+                v.button_box("lctx_new", "Open Link in New Tab", .Fill, .Fixed { pt: 28.0 }, sec_st, .OpenUrlInNewTab { url: link_u.clone(), container: .Personal })
+                v.button_box("lctx_work", "Open in Work Container", .Fill, .Fixed { pt: 28.0 }, row_st, .OpenUrlInNewTab { url: link_u.clone(), container: .Work })
+                v.button_box("lctx_priv", "Open in Private (MemFs) Tab", .Fill, .Fixed { pt: 28.0 }, row_st, .OpenUrlInNewTab { url: link_u.clone(), container: .Private })
+                v.button_box("lctx_here", "Open in Current Tab", .Fill, .Fixed { pt: 28.0 }, row_st, .QuickNavigate { raw: link_u.clone() })
+                v.button_box("lctx_close", "Dismiss", .Fill, .Fixed { pt: 26.0 }, row_st, .CloseAllOverlays)
+            }
+        }
+    }
+
     // 4. Centered Floating Glass Commander Palette (`Ctrl+Space`) with soft dimmed backdrop.
     if s.commander.open {
         let dim_st = v.style(ui.Style { bg: .Some(p.backdrop_dim), overlay: true, blocks_input: true })

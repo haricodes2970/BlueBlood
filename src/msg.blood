@@ -82,6 +82,11 @@ pub enum Msg {
     OpenViewSource
     ToggleSiteInfoPopover
     OpenTabContextMenu { index: u64 }
+    OpenLinkContextMenu { url: str }
+    OpenUrlInNewTab { url: str, container: blue_blood.tabs.ContainerKind }
+    FormInputEdited { node_id: u32, text: str }
+    SubmitPageForm { form_node: u32 }
+    ToggleDetailsNode { node_id: u32 }
     CloseAllOverlays
     PickAutocomplete { url: str }
     FocusOmnibox
