@@ -1,0 +1,251 @@
+namespace blue_blood.paint.gpu_textures
+
+/// Hard ceiling of simultaneous Vulkan/wgpu RGBA textures resident in GPU memory.
+pub const MAX_GPU_TEXTURES: u64 = 64
+/// Maximum decoded surfaces queued per frame awaiting GPU upload.
+pub const MAX_PENDING_UPLOADS: u64 = 32
+
+/// Decoded RGBA8 pixel buffer waiting for the UI thread to upload onto `ui.Window`.
+pub struct PendingUpload {
+    pub cache_key: str
+    pub width: u32
+    pub height: u32
+    pub rgba_pixels: Vec<u8>
+}
+
+/// Live uploaded GPU texture tracked by LRU tick for bounded eviction.
+pub struct GpuTextureEntry {
+    pub cache_key: str
+    pub image_id: ui.ImageId
+    pub width: u32
+    pub height: u32
+    pub last_used_tick: u64
+}
+
+/// Container-partitioned, bounded-LRU Vulkan/wgpu GPU texture manager.
+pub struct GpuTextureLedger {
+    pub entries: Vec<GpuTextureEntry>
+    pub pending: Vec<PendingUpload>
+    pub pending_releases: Vec<ui.ImageId>
+    pub max_textures: u64
+    pub tick: u64
+    pub total_uploads: u64
+    pub total_evictions: u64
+}
+
+/// Build an isolated texture key scoped by container so Private/Work images never leak across tabs.
+pub fn make_cache_key(container: blue_blood.tabs.ContainerKind, url: str) -> str {
+    let prefix = blue_blood.containers.partition_prefix(container)
+    "$prefix$url"
+}
+
+pub fn GpuTextureLedger.with_cap(max_textures: u64) -> GpuTextureLedger {
+    let safe_cap = if max_textures == 0 { 8 } else { max_textures }
+    GpuTextureLedger {
+        entries: []
+        pending: []
+        pending_releases: []
+        max_textures: safe_cap
+        tick: 1
+        total_uploads: 0
+        total_evictions: 0
+    }
+}
+
+pub fn GpuTextureLedger.new() -> GpuTextureLedger {
+    GpuTextureLedger.with_cap(MAX_GPU_TEXTURES)
+}
+
+/// Check whether `cache_key` is already uploaded to GPU or queued for upload.
+pub fn GpuTextureLedger.has_key(ledger: GpuTextureLedger, cache_key: str) -> bool {
+    for i in 0..ledger.entries.len() {
+        if ledger.entries[i].cache_key == cache_key {
+            return true
+        }
+    }
+    for i in 0..ledger.pending.len() {
+        if ledger.pending[i].cache_key == cache_key {
+            return true
+        }
+    }
+    false
+}
+
+/// Look up an already-uploaded GPU texture handle `(ImageId, width, height)` for `draw()`.
+pub fn GpuTextureLedger.lookup(ledger: GpuTextureLedger, cache_key: str) -> Option<(ui.ImageId, u32, u32)> {
+    for i in 0..ledger.entries.len() {
+        if ledger.entries[i].cache_key == cache_key && !ledger.entries[i].image_id.is_none() {
+            return .Some((ledger.entries[i].image_id, ledger.entries[i].width, ledger.entries[i].height))
+        }
+    }
+    .None
+}
+
+/// Queue a decoded straight-alpha RGBA8 pixel buffer for GPU upload on the next window draw turn.
+pub fn GpuTextureLedger.queue_upload(
+    mut ledger: GpuTextureLedger,
+    cache_key: str,
+    width: u32,
+    height: u32,
+    move rgba_pixels: Vec<u8>,
+) -> bool {
+    if cache_key.is_empty() || width == 0 || height == 0 {
+        return false
+    }
+    let expected = width.to_u64() * height.to_u64() * 4
+    if rgba_pixels.len() < expected {
+        return false
+    }
+    if ledger.has_key(cache_key) {
+        return false
+    }
+    if ledger.pending.len() >= MAX_PENDING_UPLOADS {
+        return false
+    }
+    ledger.pending.push(PendingUpload {
+        cache_key: cache_key.clone()
+        width
+        height
+        rgba_pixels: move rgba_pixels
+    })
+    true
+}
+
+/// Find the index of the least-recently-used GPU entry for eviction.
+pub fn GpuTextureLedger.lru_victim_index(ledger: GpuTextureLedger) -> Option<u64> {
+    if ledger.entries.is_empty() {
+        return .None
+    }
+    let best_ix: u64 = 0
+    let best_tick: u64 = ledger.entries[0].last_used_tick
+    for i in 1..ledger.entries.len() {
+        if ledger.entries[i].last_used_tick < best_tick {
+            best_tick = ledger.entries[i].last_used_tick
+            best_ix = i
+        }
+    }
+    .Some(best_ix)
+}
+
+/// Mark `cache_key` as freshly accessed so active tab images stay resident.
+pub fn GpuTextureLedger.touch(mut ledger: GpuTextureLedger, cache_key: str) {
+    ledger.tick += 1
+    let now = ledger.tick
+    for i in 0..ledger.entries.len() {
+        if ledger.entries[i].cache_key == cache_key {
+            ledger.entries[i].last_used_tick = now
+            return
+        }
+    }
+}
+
+/// Schedule all live GPU textures for release (e.g., on `PurgeMediaCache`).
+pub fn GpuTextureLedger.clear_all(mut ledger: GpuTextureLedger) {
+    for i in 0..ledger.entries.len() {
+        if !ledger.entries[i].image_id.is_none() {
+            ledger.pending_releases.push(ledger.entries[i].image_id)
+        }
+    }
+    ledger.entries = []
+    ledger.pending = []
+}
+
+/// Schedule all textures belonging to `container` (e.g., Private tab close) for GPU release.
+pub fn GpuTextureLedger.evict_container(mut ledger: GpuTextureLedger, container: blue_blood.tabs.ContainerKind) -> u64 {
+    let prefix = blue_blood.containers.partition_prefix(container)
+    let kept: Vec<GpuTextureEntry> = []
+    let removed: u64 = 0
+    for i in 0..ledger.entries.len() {
+        if ledger.entries[i].cache_key.starts_with(prefix) {
+            if !ledger.entries[i].image_id.is_none() {
+                ledger.pending_releases.push(ledger.entries[i].image_id)
+            }
+            removed += 1
+        } else {
+            kept.push(GpuTextureEntry {
+                cache_key: ledger.entries[i].cache_key.clone()
+                image_id: ledger.entries[i].image_id
+                width: ledger.entries[i].width
+                height: ledger.entries[i].height
+                last_used_tick: ledger.entries[i].last_used_tick
+            })
+        }
+    }
+    ledger.entries = move kept
+    ledger.total_evictions += removed
+    removed
+}
+
+/// Flush pending GPU releases and upload newly decoded RGBA buffers directly onto `win`.
+pub fn GpuTextureLedger.sync_with_window(
+    mut ledger: GpuTextureLedger,
+    mut win: ui.Window,
+) -> u64 needs { ui.WindowHost } {
+    if !ledger.pending_releases.is_empty() {
+        let to_free = move ledger.pending_releases
+        ledger.pending_releases = []
+        for id in to_free {
+            win.release_image(id)
+        }
+    }
+
+    if ledger.pending.is_empty() {
+        return 0
+    }
+
+    let queue = move ledger.pending
+    ledger.pending = []
+    let uploaded: u64 = 0
+
+    for up in move queue {
+        if ledger.has_key(up.cache_key) {
+            continue
+        }
+        // Evict LRU GPU texture before uploading if at hard VRAM cap.
+        while ledger.entries.len() >= ledger.max_textures {
+            let .Some(victim_ix) = ledger.lru_victim_index() else {
+                break
+            }
+            let victim_id = ledger.entries[victim_ix].image_id
+            if !victim_id.is_none() {
+                win.release_image(victim_id)
+            }
+            match (try ledger.entries.swap_remove(victim_ix)) {
+                .Ok(_) => ledger.total_evictions += 1
+                .Err(_) => break
+            }
+        }
+
+        let img_id = win.upload_image(
+            up.rgba_pixels.view_of(),
+            up.width.to_u64(),
+            up.height.to_u64(),
+        )
+        if !img_id.is_none() {
+            ledger.tick += 1
+            ledger.entries.push(GpuTextureEntry {
+                cache_key: up.cache_key
+                image_id: img_id
+                width: up.width
+                height: up.height
+                last_used_tick: ledger.tick
+            })
+            ledger.total_uploads += 1
+            uploaded += 1
+        }
+    }
+    uploaded
+}
+
+/// Release every GPU texture owned by this ledger cleanly before closing the native window.
+pub fn GpuTextureLedger.release_all_on_window(
+    mut ledger: GpuTextureLedger,
+    mut win: ui.Window,
+) needs { ui.WindowHost } {
+    ledger.clear_all()
+    let to_free = move ledger.pending_releases
+    ledger.pending_releases = []
+    for id in to_free {
+        win.release_image(id)
+    }
+}

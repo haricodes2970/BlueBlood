@@ -116,7 +116,7 @@ priv fn launch_gui_with_worker(move initial_state: blue_blood.shell.BrowserState
                 }
             }
 
-            ui.app.run(
+            blue_blood.app_host.run_browser_window(
                 "Blue Blood",
                 1280.0,
                 820.0,

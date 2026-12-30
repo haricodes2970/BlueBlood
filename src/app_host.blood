@@ -1,0 +1,83 @@
+namespace blue_blood.app_host
+
+/// Custom desktop event loop over `ui.app.Runner` exposing `ui.Window` directly on each draw turn
+/// so BlueBlood can upload and release live Vulkan/wgpu RGBA textures (`GpuTextureLedger`).
+pub fn run_browser_window(
+    title: str,
+    w: f32,
+    h: f32,
+    move state: blue_blood.shell.BrowserState,
+    draw: |blue_blood.shell.BrowserState, mut ui.View<blue_blood.msg.Msg>| -> (),
+    on: |mut blue_blood.shell.BrowserState, move blue_blood.msg.Msg, mut ui.Cmds<blue_blood.msg.Msg>| -> (),
+) -> u8 needs { ui.WindowHost } {
+    let r = ui.app.Runner.open<ui.app.Main, blue_blood.msg.Msg>()
+    defer r.close()
+    let s = move state
+    let opened = false
+    let clean = true
+    defer {
+        if !clean {
+            r.abort_turn()
+        }
+    }
+
+    while !r.should_exit() {
+        clean = false
+        r.sh.clear()
+        r.sh.window(ui.app.MAIN, title, w, h)
+        r.reconcile_windows()
+        if !opened {
+            if !r.is_open(ui.app.MAIN) {
+                clean = true
+                return 2u8
+            }
+            opened = true
+        }
+        let pump = r.begin_pre_shell()
+        loop {
+            match move pump {
+                .Done => {
+                    if r.is_post_route() {
+                        break
+                    }
+                    if r.check_quit_after_step() {
+                        let leased_end = r.take_slot(0)
+                        if move leased_end is .Some(lw) {
+                            defer r.restore_slot(0, move lw)
+                            s.gpu_textures.release_all_on_window(mut lw.sh)
+                        }
+                        clean = true
+                        return 0u8
+                    }
+                    let qp = r.maybe_queue_quit()
+                    if !(qp is .Done) {
+                        pump = move qp
+                        continue
+                    }
+                    r.reconcile_wakes()
+                    r.begin_post_route()
+                    pump = r.poll_and_begin_route()
+                }
+                .Draw { slot } => {
+                    let leased = r.take_slot(slot)
+                    if move leased is .Some(lw) {
+                        defer r.restore_slot(slot, move lw)
+                        let _ = s.gpu_textures.sync_with_window(mut lw.sh)
+                        draw(s, mut lw.session.scene.draft)
+                    }
+                    pump = r.after_draw()
+                }
+                .On { slot, msg } => {
+                    let sink = r.begin_on_any(slot)
+                    on(mut s, move msg, mut sink)
+                    pump = r.end_on_any(slot, move sink)
+                }
+                .ShellChange { .. } => {
+                    pump = .Done
+                }
+            }
+        }
+        clean = true
+    }
+    0u8
+}

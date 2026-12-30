@@ -1,0 +1,76 @@
+namespace blue_blood.paint.gpu_textures_tests
+
+test "GpuTextureLedger deduplicates keys, enforces RGBA length, and isolates containers" {
+    let ledger = blue_blood.paint.gpu_textures.GpuTextureLedger.with_cap(4)
+    let k1 = blue_blood.paint.gpu_textures.make_cache_key(.Personal, "https://blood-lang.org/logo.png")
+    let k2 = blue_blood.paint.gpu_textures.make_cache_key(.Private, "https://blood-lang.org/logo.png")
+    assert k1 != k2
+
+    // Invalid short RGBA payload rejected.
+    let short_buf: Vec<u8> = [255u8, 0u8]
+    assert !ledger.queue_upload(k1, 2, 2, move short_buf)
+
+    // Valid 2x2 RGBA (16 bytes) accepted once and deduplicated on second enqueue.
+    let rgba1: Vec<u8> = [
+        43u8, 127u8, 224u8, 255u8,
+        43u8, 127u8, 224u8, 255u8,
+        43u8, 127u8, 224u8, 255u8,
+        43u8, 127u8, 224u8, 255u8,
+    ]
+    assert ledger.queue_upload(k1, 2, 2, move rgba1)
+    assert ledger.has_key(k1)
+    assert !ledger.has_key(k2)
+    assert ledger.pending.len() == 1
+
+    let rgba_dup: Vec<u8> = [0u8; 16].to_vec()
+    assert !ledger.queue_upload(k1, 2, 2, move rgba_dup)
+    assert ledger.pending.len() == 1
+
+    // Separate Private container key is accepted independently.
+    let rgba2: Vec<u8> = [92u8; 16].to_vec()
+    assert ledger.queue_upload(k2, 2, 2, move rgba2)
+    assert ledger.pending.len() == 2
+
+    ledger.clear_all()
+    assert ledger.pending.is_empty()
+    assert ledger.entries.is_empty()
+}
+
+test "GpuTextureLedger LRU victim selection picks oldest tick and honors touch()" {
+    let ledger = blue_blood.paint.gpu_textures.GpuTextureLedger.with_cap(3)
+    let ka = blue_blood.paint.gpu_textures.make_cache_key(.Personal, "https://a.test/1.png")
+    let kb = blue_blood.paint.gpu_textures.make_cache_key(.Personal, "https://b.test/2.png")
+    let kc = blue_blood.paint.gpu_textures.make_cache_key(.Private, "https://c.test/3.png")
+    ledger.entries.push(blue_blood.paint.gpu_textures.GpuTextureEntry {
+        cache_key: ka
+        image_id: ui.ImageId.none()
+        width: 16
+        height: 16
+        last_used_tick: 10
+    })
+    ledger.entries.push(blue_blood.paint.gpu_textures.GpuTextureEntry {
+        cache_key: kb.clone()
+        image_id: ui.ImageId.none()
+        width: 16
+        height: 16
+        last_used_tick: 5
+    })
+    ledger.entries.push(blue_blood.paint.gpu_textures.GpuTextureEntry {
+        cache_key: kc
+        image_id: ui.ImageId.none()
+        width: 16
+        height: 16
+        last_used_tick: 20
+    })
+    assert ledger.lru_victim_index() is .Some(1)
+
+    // Touching kb moves victim to ka (index 0).
+    ledger.tick = 25
+    ledger.touch(kb)
+    assert ledger.lru_victim_index() is .Some(0)
+
+    // Evicting Private container removes only private entries.
+    let evicted = ledger.evict_container(.Private)
+    assert evicted == 1
+    assert ledger.entries.len() == 2
+}

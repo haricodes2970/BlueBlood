@@ -285,6 +285,7 @@ priv fn draw_memory_page(
     discarder: blue_blood.discarder.IdleDiscarder,
     http_cache: blue_blood.net.cache.HttpResponseCache,
     media_cache: blue_blood.paint.media_cache.MediaCache,
+    gpu_textures: blue_blood.paint.gpu_textures.GpuTextureLedger,
     blocker: blue_blood.shields.blocker.ShieldsBlocker,
     p: blue_blood.theme.tokens.ThemePalette,
     mut v: ui.View<blue_blood.msg.Msg>,
@@ -323,6 +324,13 @@ priv fn draw_memory_page(
                 draw_badge(mut v, "m_tot", "Tab State: $total_bytes B", p, p.accent_hi)
                 draw_badge(mut v, "m_cache", "HTTP: ${http_cache.entry_count()} ($cache_used B)", p, p.accent)
                 draw_badge(mut v, "m_media", "Media: ${media_cache.entry_count()} ($media_used B)", p, p.accent)
+                draw_badge(
+                    mut v,
+                    "m_gpu_tex",
+                    "GPU Textures: ${gpu_textures.entries.len()}/${gpu_textures.max_textures} (Up:${gpu_textures.total_uploads} Ev:${gpu_textures.total_evictions})",
+                    p,
+                    p.accent_hi,
+                )
                 draw_badge(mut v, "m_act", "Active: ${counts.active}", p, p.secure_green)
                 draw_badge(mut v, "m_bg", "Bg: ${counts.background}", p, p.warn_amber)
                 draw_badge(mut v, "m_dis", "Slept: ${counts.discarded}", p, p.text_secondary)
@@ -738,8 +746,18 @@ priv fn draw_about_page(
     }
 }
 
+priv fn fit_image_display_size(w: u32, h: u32, max_w: f32, max_h: f32) -> ui.Size {
+    let fw = if w == 0 { 1.0 } else { w.to_f32() }
+    let fh = if h == 0 { 1.0 } else { h.to_f32() }
+    let scale_w = if fw > max_w { max_w / fw } else { 1.0 }
+    let scale_h = if fh > max_h { max_h / fh } else { 1.0 }
+    let scale = if scale_w < scale_h { scale_w } else { scale_h }
+    ui.Size { w: fw * scale, h: fh * scale }
+}
+
 priv fn draw_external_viewport(
     active_tab: blue_blood.tabs.Tab,
+    gpu_textures: blue_blood.paint.gpu_textures.GpuTextureLedger,
     find_state: blue_blood.find.FindState,
     engine: blue_blood.url_util.SearchEngine,
     p: blue_blood.theme.tokens.ThemePalette,
@@ -926,6 +944,11 @@ priv fn draw_external_viewport(
             }
 
             if doc.blocks.is_empty() {
+                let direct_img_key = blue_blood.paint.gpu_textures.make_cache_key(active_tab.container, active_tab.url)
+                if gpu_textures.lookup(direct_img_key) is .Some((img_id, iw, ih)) {
+                    let fitted = fit_image_display_size(iw, ih, 760.0, 520.0)
+                    v.image_styled("ext_direct_gpu_img", fitted, img_id, canvas_frame_style)
+                }
                 v.text("ext_raw_url", "Resolved Target URL: ${active_tab.url}", meta_st)
                 v.text("ext_raw_buf", active_tab.page_buffer, body_style)
             } else {
@@ -993,17 +1016,28 @@ priv fn draw_external_viewport(
                             }
                             .ImageAlt => {
                                 let img_url = doc.blocks[i].href.clone()
-                                v.row("blk_img_$i", ui.Box { style: wrap_style, gap: 8.0, align: .Center }) { mut v =>
-                                    draw_badge(mut v, "blk_imgb_$i", "IMAGE: ${doc.blocks[i].text}", p, p.text_secondary)
-                                    if !img_url.is_empty() {
-                                        v.button_box(
-                                            "blk_imgbtn_$i",
-                                            "Open Image Source",
-                                            .Hug,
-                                            .Fixed { pt: 26.0 },
-                                            link_btn_st,
-                                            .QuickNavigate { raw: img_url },
-                                        )
+                                let img_key = blue_blood.paint.gpu_textures.make_cache_key(active_tab.container, img_url)
+                                if !img_url.is_empty() && (gpu_textures.lookup(img_key) is .Some((img_id, iw, ih))) {
+                                    let fitted = fit_image_display_size(iw, ih, 720.0, 420.0)
+                                    v.col("blk_gpu_img_$i", ui.Box { style: wrap_style, gap: 6.0 }) { mut v =>
+                                        v.image_styled("blk_gpu_im_$i", fitted, img_id, canvas_frame_style)
+                                        if !doc.blocks[i].text.is_empty() {
+                                            v.text("blk_gpu_cap_$i", doc.blocks[i].text, meta_st)
+                                        }
+                                    }
+                                } else {
+                                    v.row("blk_img_$i", ui.Box { style: wrap_style, gap: 8.0, align: .Center }) { mut v =>
+                                        draw_badge(mut v, "blk_imgb_$i", "IMAGE: ${doc.blocks[i].text}", p, p.text_secondary)
+                                        if !img_url.is_empty() {
+                                            v.button_box(
+                                                "blk_imgbtn_$i",
+                                                "Open Image Source",
+                                                .Hug,
+                                                .Fixed { pt: 26.0 },
+                                                link_btn_st,
+                                                .QuickNavigate { raw: img_url },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1082,6 +1116,7 @@ pub fn draw_viewport(
     blocker: blue_blood.shields.blocker.ShieldsBlocker,
     http_cache: blue_blood.net.cache.HttpResponseCache,
     media_cache: blue_blood.paint.media_cache.MediaCache,
+    gpu_textures: blue_blood.paint.gpu_textures.GpuTextureLedger,
     find_state: blue_blood.find.FindState,
     bookmarks: [blue_blood.msg.BookmarkItem],
     persistent_history: [blue_blood.storage.history.HistoryRecord],
@@ -1100,7 +1135,7 @@ pub fn draw_viewport(
         .Internal { route } => {
             match route {
                 .NewTab => draw_newtab(tabs, omnibox_text, engine, p, mut v)
-                .Memory => draw_memory_page(tabs, discarder, http_cache, media_cache, blocker, p, mut v)
+                .Memory => draw_memory_page(tabs, discarder, http_cache, media_cache, gpu_textures, blocker, p, mut v)
                 .Shields => draw_shields_page(tabs.tabs[idx], https_up, blocker, p, mut v)
                 .History => draw_history_page(tabs.tabs[idx], tabs.closed_tabs.len(), persistent_history, p, mut v)
                 .Bookmarks => draw_bookmarks_page(bookmarks, p, mut v)
@@ -1110,7 +1145,7 @@ pub fn draw_viewport(
             }
         }
         .HttpUrl { .. } | .SearchQuery => {
-            draw_external_viewport(tabs.tabs[idx], find_state, engine, p, mut v)
+            draw_external_viewport(tabs.tabs[idx], gpu_textures, find_state, engine, p, mut v)
         }
     }
 }

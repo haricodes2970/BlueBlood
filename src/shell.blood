@@ -12,6 +12,7 @@ pub struct BrowserState {
     pub blocker: blue_blood.shields.blocker.ShieldsBlocker
     pub http_cache: blue_blood.net.cache.HttpResponseCache
     pub media_cache: blue_blood.paint.media_cache.MediaCache
+    pub gpu_textures: blue_blood.paint.gpu_textures.GpuTextureLedger
     pub find: blue_blood.find.FindState
     pub pending_fetches: u64
     pub omnibox_text: str
@@ -58,6 +59,7 @@ pub fn BrowserState.new() -> BrowserState {
         blocker: blue_blood.shields.blocker.ShieldsBlocker.with_defaults()
         http_cache: blue_blood.net.cache.HttpResponseCache.new()
         media_cache: blue_blood.paint.media_cache.MediaCache.new()
+        gpu_textures: blue_blood.paint.gpu_textures.GpuTextureLedger.new()
         find: blue_blood.find.FindState.new()
         pending_fetches: 0
         omnibox_text: active_url
@@ -418,13 +420,18 @@ priv fn apply_fetch_success(
             }
             let mut_note_extra: str = ""
             if kind is .Image {
-                if s.media_cache.decode_and_store_image(container, final_url, raw_bytes.view_of()) is .Some((iw, ih, ib)) {
-                    let _ = s.media_cache.lookup(container, final_url)
-                    mut_note_extra = " | Decoded ${iw}x${ih} RGBA ($ib B) into 48 MiB MediaCache"
+                if s.media_cache.decode_for_gpu(container, final_url, raw_bytes.view_of(), false, 0, 0) is .Some((iw, ih, rgba)) {
+                    let ib = rgba.len()
+                    let gkey = blue_blood.paint.gpu_textures.make_cache_key(container, final_url)
+                    let _ = s.gpu_textures.queue_upload(gkey, iw, ih, move rgba)
+                    mut_note_extra = " | Decoded ${iw}x${ih} RGBA ($ib B) -> GPU Texture Ledger"
                 }
             } else if kind is .XmlOrSvg {
-                if s.media_cache.decode_and_store_svg(container, final_url, raw_bytes.view_of(), 128, 128) is .Some((sw, sh, sb)) {
-                    mut_note_extra = " | Rasterized ${sw}x${sh} SVG ($sb B) into 48 MiB MediaCache"
+                if s.media_cache.decode_for_gpu(container, final_url, raw_bytes.view_of(), true, 128, 128) is .Some((sw, sh, rgba)) {
+                    let sb = rgba.len()
+                    let gkey = blue_blood.paint.gpu_textures.make_cache_key(container, final_url)
+                    let _ = s.gpu_textures.queue_upload(gkey, sw, sh, move rgba)
+                    mut_note_extra = " | Rasterized ${sw}x${sh} SVG ($sb B) -> GPU Texture Ledger"
                 }
             }
             s.tabs.tabs[i].dom.clear()
@@ -545,7 +552,13 @@ pub fn on_with_net(
             let was_slept = index < s.tabs.tabs.len() && (s.tabs.tabs[index].status is .Discarded)
             if s.tabs.switch_to(index) {
                 sync_omnibox_from_active(mut s)
-                s.status_note = "Focused tab #${s.tabs.tabs[s.tabs.active_index].id}"
+                let cur_idx = s.tabs.active_index
+                let cur_k = blue_blood.paint.gpu_textures.make_cache_key(
+                    s.tabs.tabs[cur_idx].container,
+                    s.tabs.tabs[cur_idx].url,
+                )
+                s.gpu_textures.touch(cur_k)
+                s.status_note = "Focused tab #${s.tabs.tabs[cur_idx].id}"
                 if was_slept {
                     maybe_dispatch_live_fetch(mut s, mut cmds, false)
                 }
@@ -553,7 +566,19 @@ pub fn on_with_net(
         }
         .CloseTab { index } => {
             s.tab_ctx_index = .None
+            let closing_private = index < s.tabs.tabs.len() && (s.tabs.tabs[index].container is .Private)
             if s.tabs.close_tab(index, false) {
+                if closing_private {
+                    let has_priv: bool = false
+                    for t in s.tabs.tabs {
+                        if t.container is .Private {
+                            has_priv = true
+                        }
+                    }
+                    if !has_priv {
+                        let _ = s.gpu_textures.evict_container(.Private)
+                    }
+                }
                 sync_omnibox_from_active(mut s)
                 s.status_note = "Closed tab (Ctrl+Shift+T to restore)"
             } else {
@@ -641,7 +666,8 @@ pub fn on_with_net(
         }
         .PurgeMediaCache => {
             s.media_cache.clear()
-            s.status_note = "Purged bounded 48 MiB Image/SVG media cache"
+            s.gpu_textures.clear_all()
+            s.status_note = "Purged bounded 48 MiB media cache & GPU textures"
         }
         .PollNetwork => {
             advance_loading_transitions(mut s)
@@ -1189,6 +1215,7 @@ pub fn draw(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
                         s.blocker,
                         s.http_cache,
                         s.media_cache,
+                        s.gpu_textures,
                         s.find,
                         s.bookmarks.view_of(),
                         s.persistent_history.view_of(),
