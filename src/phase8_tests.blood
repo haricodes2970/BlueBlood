@@ -1,0 +1,128 @@
+namespace blue_blood.phase8_tests
+
+priv fn send_msg(mut s: blue_blood.shell.BrowserState, move msg: blue_blood.msg.Msg) {
+    let cmds = ui.Cmds.new<blue_blood.msg.Msg>()
+    blue_blood.shell.on(mut s, move msg, mut cmds)
+}
+
+test "Phase 8 overlays: Omnibox autocomplete, Site Info popover, Tab Context menu, Fullscreen, Toast, Escape" {
+    let s = blue_blood.shell.BrowserState.new()
+
+    // 1. Typing in Omnibox opens fuzzy autocomplete overlay; picking an item navigates & closes it.
+    send_msg(mut s, .OmniboxEdited { text: "blood" })
+    assert s.autocomplete_open
+    assert !s.autocomplete_items.is_empty()
+    send_msg(mut s, .PickAutocomplete { url: "blood://about" })
+    assert !s.autocomplete_open
+    assert s.tabs.active_url() == "blood://about"
+
+    // 2. Site Security & Shields popover toggles cleanly and closes on Escape.
+    send_msg(mut s, .ToggleSiteInfoPopover)
+    assert s.site_popover_open
+    send_msg(mut s, .CloseAllOverlays)
+    assert !s.site_popover_open
+
+    // 3. Right-click Tab Context menu tracks tab index and auto-closes when action fires.
+    send_msg(mut s, .NewTab)
+    assert s.tabs.tabs.len() == 2
+    send_msg(mut s, .OpenTabContextMenu { index: 0 })
+    assert s.tab_ctx_index is .Some(0)
+    send_msg(mut s, .TogglePinActive)
+    assert s.tab_ctx_index is .None
+    assert s.tabs.tabs[0].pinned
+    send_msg(mut s, .TogglePinActive)
+
+    // 4. Bookmark toggle & Fullscreen emit non-empty Warm Blue toast and DismissToast clears it.
+    send_msg(mut s, .ToggleBookmarkActive)
+    assert !s.toast_text.is_empty()
+    send_msg(mut s, .DismissToast)
+    assert s.toast_text.is_empty()
+
+    send_msg(mut s, .ToggleFullscreen)
+    assert s.fullscreen
+    assert s.toast_text.contains("Ctrl+Shift+F")
+    send_msg(mut s, .ToggleFullscreen)
+    assert !s.fullscreen
+}
+
+test "Phase 8 headless 1280x820 render: Dark & Light Warm Blue chrome, BBB logo, New Tab, full-bleed page, and all overlays" {
+    let s = blue_blood.shell.BrowserState.new()
+    let scene = ui.Scene.open<blue_blood.msg.Msg>(1024, 1280.0, 820.0)
+    defer scene.close()
+    let fake = ui.FakeShell {}
+
+    // 1. Dark Warm Blue blood://newtab (76pt BBB hero logo + Capsule Search + 8 Speed Dial tiles)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+    assert fake.presented >= 1
+    assert fake.quads > 25
+
+    // 2. Switch to Light Warm Blue theme and render blood://about (48pt BBB logo) + blood://shortcuts
+    send_msg(mut s, .ToggleTheme)
+    assert !s.dark_mode
+    send_msg(mut s, .QuickNavigate { raw: "blood://about" })
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+
+    send_msg(mut s, .QuickNavigate { raw: "blood://shortcuts" })
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+
+    // 3. Switch back to Dark Warm Blue and render full-bleed external page + all overlays
+    send_msg(mut s, .ToggleTheme)
+    send_msg(mut s, .QuickNavigate { raw: "https://blood-lang.org/" })
+    s.tabs.tabs[0].loading = true
+    s.tabs.tabs[0].loading_progress = 0.42
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+
+    let html_bytes: [u8] = """
+<!doctype html>
+<html>
+  <head><title>BlueBlood Warm Sapphire</title></head>
+  <body>
+    <h1>Welcome to BlueBlood</h1>
+    <p>Pure Blood Zero-GC browser engine.</p>
+    <blockquote>Warm Sapphire glass without V8 bloat.</blockquote>
+    <a href="https://github.com/haricodes2970/BlueBlood">BlueBlood GitHub</a>
+  </body>
+</html>
+"""
+    send_msg(mut s, .NetFetchCompleted {
+        tab_id: s.tabs.tabs[0].id
+        final_url: "https://blood-lang.org/"
+        status: 200
+        content_type: "text/html"
+        encoding_used: "gzip"
+        title_hint: .None
+        raw_bytes: html_bytes.to_vec()
+    })
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+
+    // 4. Exercise every Layer-1 floating overlay: Site Popover, Tab Context Menu, Autocomplete, Commander, Split + Side Panel
+    send_msg(mut s, .ToggleSiteInfoPopover)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+
+    send_msg(mut s, .OpenTabContextMenu { index: 0 })
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+
+    send_msg(mut s, .OmniboxEdited { text: "shields" })
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+
+    send_msg(mut s, .CloseAllOverlays)
+    send_msg(mut s, .ToggleCommander)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+
+    send_msg(mut s, .CloseAllOverlays)
+    send_msg(mut s, .ToggleSplitView)
+    send_msg(mut s, .ToggleSidePanel)
+    send_msg(mut s, .ToggleStripLayout)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+    assert fake.presented >= 10
+}
