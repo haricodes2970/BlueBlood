@@ -1,0 +1,270 @@
+namespace blue_blood.net.client
+
+/// Hard per-document decoded memory cap (8 MiB) preventing unbounded stream OOM.
+pub const MAX_DOCUMENT_BYTES: u64 = 8_388_608
+const TITLE_SCAN_LIMIT: u64 = 16_384
+
+/// Request job sent from the non-blocking UI thread to the background HTTP worker.
+@derive(Eq, Show)
+pub struct FetchJob {
+    pub tab_id: u64
+    pub url: str
+    pub shields_up: bool
+}
+
+/// Completed network exchange returned from the background worker to the UI thread.
+@derive(Eq, Show)
+pub enum FetchOutcome {
+    Success {
+        tab_id: u64
+        final_url: str
+        status: u16
+        content_type: str
+        encoding_used: str
+        title_hint: Option<str>
+        raw_bytes: Vec<u8>
+    }
+    Failure {
+        tab_id: u64
+        url: str
+        reason: str
+    }
+}
+
+/// Algebraic service decoupling pure UI state transitions from OS worker channels.
+pub service NetBus {
+    fn enqueue(move job: FetchJob) -> bool
+    fn drain_ready(mut out: Vec<FetchOutcome>) -> u64
+}
+
+/// Offline/headless no-op `NetBus` layer used by pure reducer unit tests.
+pub layer NetBus.Noop: NetBus {
+    fn enqueue(move _job: FetchJob) -> bool {
+        false
+    }
+
+    fn drain_ready(mut _out: Vec<FetchOutcome>) -> u64 {
+        0
+    }
+}
+
+/// Live channel-backed `NetBus` connecting the `pkg/ui` thread to the `PoolTasks` HTTP worker.
+pub layer NetBus.Channels(
+    jobs: std.sync.Channel<FetchJob>,
+    results: std.sync.Channel<FetchOutcome>,
+): NetBus {
+    fn enqueue(move job: FetchJob) -> bool {
+        jobs.try_send(move job) is .Ok(_)
+    }
+
+    fn drain_ready(mut out: Vec<FetchOutcome>) -> u64 {
+        results.drain(mut out)
+    }
+}
+
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' {
+        b + 32
+    } else {
+        b
+    }
+}
+
+priv fn normalize_token_lower(raw: str) -> str {
+    let trimmed = raw.trim()
+    let bytes: [u8] = trimmed
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    for i in 0..bytes.len() {
+        out.push_byte(ascii_lower(bytes[i]))
+    }
+    out.to_str() ?? ""
+}
+
+/// Decode compressed HTTP wire payload (`br` via `pkg/brotli`, `zstd`/`gzip`/`deflate` via `http.decode_content`).
+pub fn decode_wire_body(
+    content_encoding: Option<str>,
+    wire_bytes: [u8],
+    max_bytes: u64,
+) -> Result<(Vec<u8>, str), str> {
+    let enc = match content_encoding {
+        .Some(raw) => normalize_token_lower(raw)
+        .None => ""
+    }
+
+    if enc.is_empty() || enc == "identity" {
+        if wire_bytes.len() > max_bytes {
+            return .Err("response body exceeds $max_bytes byte safety cap")
+        }
+        return .Ok((wire_bytes.to_vec(), "identity"))
+    }
+
+    if enc == "br" {
+        return match (try brotli.decompress(wire_bytes, max_bytes)) {
+            .Ok(decoded) => .Ok((move decoded, "br"))
+            .Err(err) => .Err("brotli decode failed: $err")
+        }
+    }
+
+    match (try http.decode_content(enc, wire_bytes, max_bytes)) {
+        .Ok(decoded) => .Ok((move decoded, enc))
+        .Err(err) => .Err("content decode ($enc) failed: $err")
+    }
+}
+
+priv fn find_tag_ci(hay: [u8], from: u64, limit: u64, needle_lower: str) -> Option<u64> {
+    let m = needle_lower.len()
+    if m == 0 || from + m > limit {
+        return .None
+    }
+    let last_start = limit - m
+    loop (i: u64 = from) {
+        if i > last_start {
+            break .None
+        }
+        let matched: bool = loop (j: u64 = 0) {
+            if j >= m {
+                break true
+            }
+            if ascii_lower(hay[i + j]) != needle_lower.byte(j) {
+                break false
+            }
+            continue(j + 1)
+        }
+        if matched {
+            break .Some(i)
+        }
+        continue(i + 1)
+    }
+}
+
+/// Fast bounded `<title>...</title>` scanner over the first 16 KiB of HTML bytes.
+pub fn extract_html_title_hint(body: [u8]) -> Option<str> {
+    let limit = if body.len() > TITLE_SCAN_LIMIT { TITLE_SCAN_LIMIT } else { body.len() }
+    let .Some(open_pos) = find_tag_ci(body, 0, limit, "<title") else {
+        return .None
+    }
+    let gt_pos: Option<u64> = loop (i: u64 = open_pos + 6) {
+        if i >= limit {
+            break .None
+        }
+        if body[i] == '>' {
+            break .Some(i)
+        }
+        continue(i + 1)
+    }
+    let .Some(gt) = gt_pos else {
+        return .None
+    }
+    let content_start = gt + 1
+    let .Some(close_pos) = find_tag_ci(body, content_start, limit, "</title>") else {
+        return .None
+    }
+    if close_pos <= content_start {
+        return .None
+    }
+
+    let clean = std.bytes.Bytes.with_capacity(close_pos - content_start)
+    let prev_space: bool = true
+    for k in content_start..close_pos {
+        let ch = body[k]
+        let is_ws = ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'
+        if is_ws {
+            if !prev_space {
+                clean.push_byte(' ')
+                prev_space = true
+            }
+        } else {
+            clean.push_byte(ch)
+            prev_space = false
+        }
+    }
+    let text = (clean.to_str() ?? "").trim()
+    if text.is_empty() {
+        .None
+    } else {
+        .Some(text)
+    }
+}
+
+/// Execute one HTTP/HTTPS request through `http.Client`, enforcing privacy headers and bounded decompression.
+pub fn execute_fetch_job(job: FetchJob) -> FetchOutcome needs { http.Client } {
+    let req = http.ClientRequest.get(job.url).with_max_response_bytes(MAX_DOCUMENT_BYTES)
+    let req_with_ae = match (try req.with_header("Accept-Encoding", "br, zstd, gzip, deflate")) {
+        .Ok(r) => r
+        .Err(_) => http.ClientRequest.get(job.url).with_max_response_bytes(MAX_DOCUMENT_BYTES)
+    }
+
+    let hdrs = blue_blood.shields.sanitizer.privacy_headers(job.shields_up)
+    let cur = move req_with_ae
+    for pair in hdrs {
+        let (k, val) = pair
+        cur = match (try cur.with_header(k, val)) {
+            .Ok(next_req) => next_req
+            .Err(_) => http.ClientRequest.get(job.url).with_max_response_bytes(MAX_DOCUMENT_BYTES)
+        }
+    }
+
+    let resp = match (try http.Client.execute(cur)) {
+        .Ok(r) => r
+        .Err(err) => {
+            return .Failure {
+                tab_id: job.tab_id
+                url: job.url.clone()
+                reason: err.describe()
+            }
+        }
+    }
+
+    let ct = resp.header("Content-Type") ?? ""
+    let ce = resp.header("Content-Encoding")
+    let final_u = if resp.url.is_empty() { job.url.clone() } else { resp.url.clone() }
+
+    match decode_wire_body(ce, resp.body.view_of(), MAX_DOCUMENT_BYTES) {
+        .Ok((decoded, used_enc)) => {
+            let kind = blue_blood.net.cache.sniff_content_kind(
+                if ct.is_empty() { .None } else { .Some(ct.clone()) },
+                decoded.view_of(),
+            )
+            let title_hint: Option<str> = if kind is .Html {
+                extract_html_title_hint(decoded.view_of())
+            } else {
+                .None
+            }
+            .Success {
+                tab_id: job.tab_id
+                final_url: final_u
+                status: resp.status
+                content_type: ct
+                encoding_used: used_enc
+                title_hint
+                raw_bytes: move decoded
+            }
+        }
+        .Err(decode_reason) => {
+            .Failure {
+                tab_id: job.tab_id
+                url: final_u
+                reason: decode_reason
+            }
+        }
+    }
+}
+
+/// Background OS worker thread draining `FetchJob`s and publishing `FetchOutcome`s until `jobs` closes.
+pub fn worker_loop(
+    jobs: std.sync.Channel<FetchJob>,
+    results: std.sync.Channel<FetchOutcome>,
+) needs { http.Client } {
+    while true {
+        let next_job: Option<FetchJob> = try {
+            .Some(jobs.recv()?)
+        } catch {
+            std.sync.ChannelClosed {} => .None
+        }
+        let .Some(job) = next_job else {
+            break
+        }
+        let outcome = execute_fetch_job(job)
+        let _ = results.send(move outcome)
+    }
+}

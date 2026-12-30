@@ -6,6 +6,7 @@ pub struct BrowserState {
     pub https_upgrader: blue_blood.shields.https_upgrade.HttpsUpgrader
     pub blocker: blue_blood.shields.blocker.ShieldsBlocker
     pub http_cache: blue_blood.net.cache.HttpResponseCache
+    pub pending_fetches: u64
     pub omnibox_text: str
     pub search_engine: blue_blood.url_util.SearchEngine
     pub next_container: blue_blood.tabs.ContainerKind
@@ -34,6 +35,7 @@ pub fn BrowserState.new() -> BrowserState {
         https_upgrader: blue_blood.shields.https_upgrade.HttpsUpgrader.new()
         blocker: blue_blood.shields.blocker.ShieldsBlocker.with_defaults()
         http_cache: blue_blood.net.cache.HttpResponseCache.new()
+        pending_fetches: 0
         omnibox_text: active_url
         search_engine: .BraveSearch
         next_container: .Personal
@@ -86,20 +88,106 @@ priv fn resolve_with_shields(mut s: BrowserState, raw: str) -> blue_blood.url_ut
     res
 }
 
-priv fn apply_cached_or_pending(mut s: BrowserState) {
+priv fn maybe_dispatch_live_fetch(
+    mut s: BrowserState,
+    mut cmds: ui.Cmds<blue_blood.msg.Msg>,
+    bypass_cache: bool,
+) needs { blue_blood.net.client.NetBus } {
     let idx = s.tabs.active_index
     if idx >= s.tabs.tabs.len() {
         return
     }
     if s.tabs.tabs[idx].kind is .Internal { .. } {
+        s.tabs.tabs[idx].loading = false
         return
     }
     let container = s.tabs.tabs[idx].container
     let target_url = s.tabs.tabs[idx].url.clone()
-    if s.http_cache.lookup(container, target_url) is .Some(hit) {
-        s.tabs.tabs[idx].page_buffer = "[HTTP ${hit.status} | TinyLFU Cache HIT | ${hit.kind.label()} | ${hit.raw_byte_len} B]\n${hit.body_text}"
-        s.status_note = "Loaded from 32 MiB TinyLFU cache: $target_url"
+    if !bypass_cache {
+        if s.http_cache.lookup(container, target_url) is .Some(hit) {
+            s.tabs.tabs[idx].loading = false
+            s.tabs.tabs[idx].page_buffer = "[HTTP ${hit.status} | TinyLFU Cache HIT | ${hit.kind.label()} | ${hit.raw_byte_len} B]\n${hit.body_text}"
+            s.status_note = "Loaded from 32 MiB TinyLFU cache: $target_url"
+            return
+        }
     }
+
+    let job = blue_blood.net.client.FetchJob {
+        tab_id: s.tabs.tabs[idx].id
+        url: target_url.clone()
+        shields_up: s.tabs.tabs[idx].shields_up
+    }
+    if blue_blood.net.client.NetBus.enqueue(move job) {
+        s.tabs.tabs[idx].loading = true
+        s.tabs.tabs[idx].page_buffer = "Fetching $target_url over non-blocking Blood http.Client (TLS 1.3 | br/zstd/gzip | Sec-GPC: 1)..."
+        s.pending_fetches += 1
+        cmds.after(std.time.millis(30), .PollNetwork)
+    }
+}
+
+priv fn apply_fetch_success(
+    mut s: BrowserState,
+    tab_id: u64,
+    final_url: str,
+    status: u16,
+    content_type: str,
+    encoding_used: str,
+    title_hint: Option<str>,
+    raw_bytes: Vec<u8>,
+) {
+    let kind = blue_blood.net.cache.sniff_content_kind(
+        if content_type.is_empty() { .None } else { .Some(content_type.clone()) },
+        raw_bytes.view_of(),
+    )
+    let raw_len = raw_bytes.len()
+    let preview_cap: u64 = if raw_len > 4096 { 4096 } else { raw_len }
+    let preview_text = match kind {
+        .Image | .Binary => "[Binary ${kind.label()} payload: $raw_len bytes received]"
+        _ => {
+            let b = std.bytes.Bytes.with_capacity(preview_cap)
+            b.push_bytes(raw_bytes.view_of()[0..preview_cap])
+            b.to_str() ?? "[Non-UTF8 text stream: $raw_len bytes]"
+        }
+    }
+    let match_ix: Option<u64> = loop (i: u64 = 0) {
+        if i >= s.tabs.tabs.len() {
+            break .None
+        }
+        if s.tabs.tabs[i].id == tab_id {
+            break .Some(i)
+        }
+        continue(i + 1)
+    }
+    if match_ix is .Some(i) {
+        let container = s.tabs.tabs[i].container
+        let entry = blue_blood.net.cache.CachedResponse {
+            status
+            final_url: final_url.clone()
+            content_type: content_type.clone()
+            kind
+            body_text: preview_text.clone()
+            raw_byte_len: raw_len
+        }
+        s.http_cache.store(container, final_url, move entry)
+        s.tabs.tabs[i].loading = false
+        s.tabs.tabs[i].url = final_url.clone()
+        if title_hint is .Some(extracted_title) {
+            s.tabs.tabs[i].title = extracted_title.clone()
+        }
+        s.tabs.tabs[i].page_buffer = "[HTTP $status | ${kind.label()} | Encoding: $encoding_used | $raw_len B]\n$preview_text"
+    }
+    sync_omnibox_from_active(mut s)
+    s.status_note = "HTTP $status ($raw_len B, $encoding_used): $final_url"
+}
+
+priv fn apply_fetch_failure(mut s: BrowserState, tab_id: u64, url: str, reason: str) {
+    for i in 0..s.tabs.tabs.len() {
+        if s.tabs.tabs[i].id == tab_id {
+            s.tabs.tabs[i].loading = false
+            s.tabs.tabs[i].page_buffer = "[Network Error for $url]\n$reason"
+        }
+    }
+    s.status_note = "Fetch failed: $reason"
 }
 
 priv fn sync_omnibox_from_active(mut s: BrowserState) {
@@ -128,8 +216,19 @@ priv fn toggle_active_bookmark(mut s: BrowserState) {
     }
 }
 
-/// Unidirectional state reducer handling all user and keyboard actions.
+/// Pure state reducer wrapper using `NetBus.Noop` for offline/headless unit tests.
 pub fn on(mut s: BrowserState, move msg: blue_blood.msg.Msg, mut cmds: ui.Cmds<blue_blood.msg.Msg>) {
+    provide { blue_blood.net.client.NetBus.Noop } {
+        on_with_net(mut s, move msg, mut cmds)
+    }
+}
+
+/// Live state reducer connected to the non-blocking background `NetBus` worker channel.
+pub fn on_with_net(
+    mut s: BrowserState,
+    move msg: blue_blood.msg.Msg,
+    mut cmds: ui.Cmds<blue_blood.msg.Msg>,
+) needs { blue_blood.net.client.NetBus } {
     match move msg {
         .NewTab => {
             let fresh = blue_blood.url_util.resolve_omnibox("blood://newtab", s.search_engine)
@@ -144,9 +243,13 @@ pub fn on(mut s: BrowserState, move msg: blue_blood.msg.Msg, mut cmds: ui.Cmds<b
             s.status_note = "Opened isolated ${container.label()} tab #$id"
         }
         .SwitchTab { index } => {
+            let was_slept = index < s.tabs.tabs.len() && (s.tabs.tabs[index].status is .Discarded)
             if s.tabs.switch_to(index) {
                 sync_omnibox_from_active(mut s)
                 s.status_note = "Focused tab #${s.tabs.tabs[s.tabs.active_index].id}"
+                if was_slept {
+                    maybe_dispatch_live_fetch(mut s, mut cmds, false)
+                }
             }
         }
         .CloseTab { index } => {
@@ -214,54 +317,59 @@ pub fn on(mut s: BrowserState, move msg: blue_blood.msg.Msg, mut cmds: ui.Cmds<b
             s.http_cache.clear()
             s.status_note = "Purged bounded 32 MiB HTTP response cache"
         }
-        .NetFetchCompleted { tab_id, final_url, status, content_type, raw_bytes } => {
-            let kind = blue_blood.net.cache.sniff_content_kind(
-                if content_type.is_empty() { .None } else { .Some(content_type.clone()) },
-                raw_bytes.view_of(),
+        .PollNetwork => {
+            let ready: Vec<blue_blood.net.client.FetchOutcome> = []
+            let count = blue_blood.net.client.NetBus.drain_ready(mut ready)
+            for ev in move ready {
+                if s.pending_fetches > 0 {
+                    s.pending_fetches -= 1
+                }
+                match move ev {
+                    .Success {
+                        tab_id,
+                        final_url,
+                        status,
+                        content_type,
+                        encoding_used,
+                        title_hint,
+                        raw_bytes,
+                    } => {
+                        apply_fetch_success(
+                            mut s,
+                            tab_id,
+                            final_url,
+                            status,
+                            content_type,
+                            encoding_used,
+                            title_hint,
+                            raw_bytes,
+                        )
+                    }
+                    .Failure { tab_id, url, reason } => {
+                        apply_fetch_failure(mut s, tab_id, url, reason)
+                    }
+                }
+            }
+            if s.pending_fetches > 0 || count > 0 {
+                if s.pending_fetches > 0 {
+                    cmds.after(std.time.millis(30), .PollNetwork)
+                }
+            }
+        }
+        .NetFetchCompleted { tab_id, final_url, status, content_type, encoding_used, title_hint, raw_bytes } => {
+            apply_fetch_success(
+                mut s,
+                tab_id,
+                final_url,
+                status,
+                content_type,
+                encoding_used,
+                title_hint,
+                raw_bytes,
             )
-            let raw_len = raw_bytes.len()
-            let preview_cap: u64 = if raw_len > 4096 { 4096 } else { raw_len }
-            let preview_text = match kind {
-                .Image | .Binary => "[Binary ${kind.label()} payload: $raw_len bytes received]"
-                _ => {
-                    let b = std.bytes.Bytes.with_capacity(preview_cap)
-                    b.push_bytes(raw_bytes.view_of()[0..preview_cap])
-                    b.to_str() ?? "[Non-UTF8 text stream: $raw_len bytes]"
-                }
-            }
-            let match_ix: Option<u64> = loop (i: u64 = 0) {
-                if i >= s.tabs.tabs.len() {
-                    break .None
-                }
-                if s.tabs.tabs[i].id == tab_id {
-                    break .Some(i)
-                }
-                continue(i + 1)
-            }
-            if match_ix is .Some(i) {
-                let container = s.tabs.tabs[i].container
-                let entry = blue_blood.net.cache.CachedResponse {
-                    status
-                    final_url: final_url.clone()
-                    content_type
-                    kind
-                    body_text: preview_text.clone()
-                    raw_byte_len: raw_len
-                }
-                s.http_cache.store(container, final_url, move entry)
-                s.tabs.tabs[i].url = final_url.clone()
-                s.tabs.tabs[i].page_buffer = "[HTTP $status | ${kind.label()} | $raw_len B]\n$preview_text"
-            }
-            sync_omnibox_from_active(mut s)
-            s.status_note = "HTTP $status ($raw_len B): $final_url"
         }
         .NetFetchFailed { tab_id, url, reason } => {
-            for i in 0..s.tabs.tabs.len() {
-                if s.tabs.tabs[i].id == tab_id {
-                    s.tabs.tabs[i].page_buffer = "[Network Error for $url]\n$reason"
-                }
-            }
-            s.status_note = "Fetch failed: $reason"
+            apply_fetch_failure(mut s, tab_id, url, reason)
         }
         .OmniboxEdited { text } => {
             s.omnibox_text = move text
@@ -279,9 +387,9 @@ pub fn on(mut s: BrowserState, move msg: blue_blood.msg.Msg, mut cmds: ui.Cmds<b
             } else {
                 let dest = resolved.url.clone()
                 s.tabs.navigate_active(move resolved)
-                apply_cached_or_pending(mut s)
                 sync_omnibox_from_active(mut s)
-                s.status_note = "Navigated to $dest"
+                s.status_note = "Navigating to $dest"
+                maybe_dispatch_live_fetch(mut s, mut cmds, false)
             }
         }
         .QuickNavigate { raw } => {
@@ -297,26 +405,29 @@ pub fn on(mut s: BrowserState, move msg: blue_blood.msg.Msg, mut cmds: ui.Cmds<b
             } else {
                 let dest = resolved.url.clone()
                 s.tabs.navigate_active(move resolved)
-                apply_cached_or_pending(mut s)
                 sync_omnibox_from_active(mut s)
-                s.status_note = "Navigated to $dest"
+                s.status_note = "Navigating to $dest"
+                maybe_dispatch_live_fetch(mut s, mut cmds, false)
             }
         }
         .GoBack => {
             if s.tabs.go_back() {
                 sync_omnibox_from_active(mut s)
                 s.status_note = "Navigated back"
+                maybe_dispatch_live_fetch(mut s, mut cmds, false)
             }
         }
         .GoForward => {
             if s.tabs.go_forward() {
                 sync_omnibox_from_active(mut s)
                 s.status_note = "Navigated forward"
+                maybe_dispatch_live_fetch(mut s, mut cmds, false)
             }
         }
         .ReloadActive => {
             s.tabs.reload_active()
-            s.status_note = "Reloaded ${s.tabs.active_url()}"
+            s.status_note = "Reloading ${s.tabs.active_url()}"
+            maybe_dispatch_live_fetch(mut s, mut cmds, true)
         }
         .GoHome => {
             s.tabs.go_home(s.search_engine)
@@ -368,10 +479,11 @@ pub fn on(mut s: BrowserState, move msg: blue_blood.msg.Msg, mut cmds: ui.Cmds<b
 priv fn format_tab_button_label(tab: blue_blood.tabs.Tab, is_active: bool) -> str {
     let pin_tag = if tab.pinned { "[P] " } else { "" }
     let mute_tag = if tab.muted { "[M] " } else { "" }
+    let load_tag = if tab.loading { "[...] " } else { "" }
     let sleep_tag = if tab.status is .Discarded { "[Zz] " } else { "" }
     let cont_tag = tab.container.short_tag()
     let focus_dot = if is_active { "* " } else { "" }
-    "$focus_dot$pin_tag$mute_tag$sleep_tag$cont_tag${tab.title}"
+    "$focus_dot$pin_tag$mute_tag$load_tag$sleep_tag$cont_tag${tab.title}"
 }
 
 priv fn bind_global_shortcuts(mut v: ui.View<blue_blood.msg.Msg>) {

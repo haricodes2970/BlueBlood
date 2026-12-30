@@ -25,11 +25,14 @@ pub enum Msg {
     DiscardTab { index: u64 }
     DiscardAllBackground
     PurgeHttpCache
+    PollNetwork
     NetFetchCompleted {
         tab_id: u64
         final_url: str
         status: u16
         content_type: str
+        encoding_used: str
+        title_hint: Option<str>
         raw_bytes: Vec<u8>
     }
     NetFetchFailed {

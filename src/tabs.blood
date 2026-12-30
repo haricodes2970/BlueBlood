@@ -43,6 +43,7 @@ pub struct Tab {
     pub container: ContainerKind
     pub pinned: bool
     pub muted: bool
+    pub loading: bool
     pub shields_up: bool
     pub shields_blocked: u64
     pub reload_count: u64
@@ -150,6 +151,7 @@ priv fn make_tab(id: u64, move resolved: blue_blood.url_util.ResolvedInput, cont
         container
         pinned: false
         muted: false
+        loading: false
         shields_up: true
         shields_blocked: blocked_init
         reload_count: 0
@@ -359,6 +361,7 @@ pub fn TabManager.reopen_closed(mut mgr: TabManager) -> bool {
         container: last.container
         pinned: false
         muted: false
+        loading: false
         shields_up: last.shields_up
         shields_blocked: 0
         reload_count: 0

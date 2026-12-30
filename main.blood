@@ -2,21 +2,115 @@ namespace blue_blood
 
 /// Diagnostic banner used by `--version` and `--smoke` CLI verification.
 pub fn banner() -> str {
-    "Blue Blood v0.1.0 (Phase 1 Native Linux Shell | Blood 0.0.27 | Zero-GC)\n"
+    "Blue Blood v0.2.0 (Phase 2 Async Network & Shields | Blood 0.0.27 | Zero-GC)\n"
 }
 
 priv fn run_cli_smoke() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let state = blue_blood.shell.BrowserState.with_initial_url("blood-lang.org")
+    let state = blue_blood.shell.BrowserState.new()
+    let cmds = ui.Cmds.new<blue_blood.msg.Msg>()
+    blue_blood.shell.on(mut state, .QuickNavigate { raw: "blood-lang.org" }, mut cmds)
     let tab_count = state.tabs.tabs.len()
     let active_url = state.tabs.active_url()
     let mem_bytes = state.tabs.estimated_total_bytes()
+    let rules = state.blocker.rule_count()
     std.sys.Stdio.write_out(banner())?
-    std.sys.Stdio.write_out("smoke: ok | tabs=$tab_count | url=$active_url | tab_state_bytes=$mem_bytes\n")?
+    std.sys.Stdio.write_out("smoke: ok | tabs=$tab_count | url=$active_url | shields_rules=$rules | tab_state_bytes=$mem_bytes\n")?
     0
 }
 
+priv fn run_cli_fetch(raw_target: str) -> u8 needs { std.sys.Stdio, http.Client } fails { std.sys.IoError } {
+    let s = blue_blood.shell.BrowserState.new()
+    let resolved = blue_blood.url_util.resolve_omnibox(raw_target, s.search_engine)
+    let up = s.https_upgrader.apply(resolved.url, true)
+    if s.blocker.check_and_record(up.url, true) {
+        std.sys.Stdio.write_out("shields: BLOCKED pre-socket -> ${up.url}\n")?
+        return 0
+    }
+    let job = blue_blood.net.client.FetchJob {
+        tab_id: 1
+        url: up.url
+        shields_up: true
+    }
+    match blue_blood.net.client.execute_fetch_job(job) {
+        .Success { final_url, status, content_type, encoding_used, title_hint, raw_bytes, .. } => {
+            let title = title_hint ?? "(no <title>)"
+            std.sys.Stdio.write_out("fetch: ok | status=$status | encoding=$encoding_used | bytes=${raw_bytes.len()} | ct=$content_type | title=$title | url=$final_url\n")?
+            0
+        }
+        .Failure { url, reason, .. } => {
+            std.sys.Stdio.write_out("fetch: err | url=$url | reason=$reason\n")?
+            1
+        }
+    }
+}
+
+priv fn launch_gui_with_worker(move initial_state: blue_blood.shell.BrowserState) -> u8
+    needs { ui.WindowHost, std.tasks.Tasks, http.Client }
+{
+    scope {
+        let jobs = std.sync.Channel.new<blue_blood.net.client.FetchJob>(32)
+        let results = std.sync.Channel.new<blue_blood.net.client.FetchOutcome>(32)
+        let worker = fork {
+            blue_blood.net.client.worker_loop(jobs, results)
+        }
+
+        let exit_code = provide { blue_blood.net.client.NetBus.Channels(jobs, results) } {
+            let idx = initial_state.tabs.active_index
+            if idx < initial_state.tabs.tabs.len() && !(initial_state.tabs.tabs[idx].kind is .Internal { .. }) {
+                let boot_job = blue_blood.net.client.FetchJob {
+                    tab_id: initial_state.tabs.tabs[idx].id
+                    url: initial_state.tabs.tabs[idx].url.clone()
+                    shields_up: initial_state.tabs.tabs[idx].shields_up
+                }
+                if blue_blood.net.client.NetBus.enqueue(move boot_job) {
+                    initial_state.tabs.tabs[idx].loading = true
+                    initial_state.pending_fetches += 1
+                }
+            }
+
+            ui.app.run(
+                "Blue Blood",
+                1280.0,
+                820.0,
+                move initial_state,
+                blue_blood.shell.draw,
+                { mut s, move msg, mut cmds =>
+                    if s.pending_fetches > 0 {
+                        cmds.after(std.time.millis(30), .PollNetwork)
+                    }
+                    blue_blood.shell.on_with_net(mut s, move msg, mut cmds)
+                },
+            )
+        }
+
+        std.sync.Channel.close(jobs)
+        let _ = std.tasks.Task.join_ok(move worker)
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move results)
+        exit_code
+    }
+}
+
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost } {
+    let fetch_cfg = http.ClientFetchConfig {
+        allow_http: true
+        allow_private_ips: true
+    }
+    let redirect_cfg = http.RedirectConfig {
+        max_redirects: 10
+        strip_sensitive_cross_origin: true
+        allow_https_downgrade: false
+    }
+
+    provide {
+        std.sys.Host,
+        std.tasks.PoolTasks,
+        ui.WindowHost,
+        tls.Unaudited,
+        http.DnsLookup,
+        http.ClientFetch(fetch_cfg),
+        http.Client.Redirects(redirect_cfg),
+    } {
         let args = std.os.args()
         if args.len() > 0 {
             let first = args[0]
@@ -37,25 +131,19 @@ pub fn main() -> u8 {
                     std.sys.IoError { .. } => 1
                 }
             }
+            if first == "--fetch" && args.len() > 1 {
+                let target = args[1].clone()
+                return try {
+                    run_cli_fetch(target)?
+                } catch {
+                    std.sys.IoError { .. } => 1
+                }
+            }
             let state = blue_blood.shell.BrowserState.with_initial_url(first)
-            return ui.app.run(
-                "Blue Blood",
-                1280.0,
-                820.0,
-                move state,
-                blue_blood.shell.draw,
-                blue_blood.shell.on,
-            )
+            return launch_gui_with_worker(move state)
         }
 
         let state = blue_blood.shell.BrowserState.new()
-        ui.app.run(
-            "Blue Blood",
-            1280.0,
-            820.0,
-            move state,
-            blue_blood.shell.draw,
-            blue_blood.shell.on,
-        )
+        launch_gui_with_worker(move state)
     }
 }
