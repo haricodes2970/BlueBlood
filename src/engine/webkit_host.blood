@@ -1,0 +1,637 @@
+namespace blue_blood.engine.webkit_host
+
+const EV_NONE: i32 = 0
+const EV_QUIT: i32 = 1
+const EV_OMNIBOX_SUBMIT: i32 = 2
+const EV_NEW_TAB: i32 = 3
+const EV_CLOSE_TAB: i32 = 4
+const EV_SWITCH_TAB: i32 = 5
+const EV_BACK: i32 = 6
+const EV_FORWARD: i32 = 7
+const EV_RELOAD: i32 = 8
+const EV_HOME: i32 = 9
+const EV_TOGGLE_BOOKMARK: i32 = 10
+const EV_TOGGLE_SHIELDS: i32 = 11
+const EV_TOGGLE_THEME: i32 = 12
+const EV_CYCLE_SEARCH: i32 = 13
+const EV_SLEEP_BG: i32 = 14
+const EV_TOGGLE_DEVTOOLS: i32 = 15
+const EV_URI_CHANGED: i32 = 16
+const EV_TITLE_CHANGED: i32 = 17
+const EV_LOAD_PROGRESS: i32 = 18
+const EV_OPEN_NEW_TAB: i32 = 19
+const EV_INTERNAL_ACTION: i32 = 20
+const EV_ZOOM_DELTA: i32 = 21
+const EV_REOPEN_CLOSED: i32 = 22
+const EV_DOWNLOAD_EVENT: i32 = 23
+
+priv fn container_to_i32(c: blue_blood.tabs.ContainerKind) -> i32 {
+    match c {
+        .Personal => 0
+        .Work => 1
+        .Banking => 2
+        .Shopping => 3
+        .Private => 4
+    }
+}
+
+priv fn i32_to_container(v: i32) -> blue_blood.tabs.ContainerKind {
+    match v {
+        1 => .Work
+        2 => .Banking
+        3 => .Shopping
+        4 => .Private
+        _ => .Personal
+    }
+}
+
+priv fn find_tab_idx(s: blue_blood.shell.BrowserState, tab_id: u64) -> Option<u64> {
+    for i in 0..s.tabs.tabs.len() {
+        if s.tabs.tabs[i].id == tab_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn active_tab_id(s: blue_blood.shell.BrowserState) -> u64 {
+    let idx = s.tabs.active_index
+    if idx < s.tabs.tabs.len() { s.tabs.tabs[idx].id } else { 0 }
+}
+
+priv fn decode_percent_query(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let n = raw.len()
+    let i: u64 = 0
+    while i < n {
+        let b = raw.byte(i)
+        if b == '+' {
+            out.push_byte(' ')
+            i += 1
+        } else if b == '%' && i + 2 < n {
+            let hi = hex_val(raw.byte(i + 1))
+            let lo = hex_val(raw.byte(i + 2))
+            if hi >= 0 && lo >= 0 {
+                out.push_byte(((hi * 16) + lo).to_u8())
+                i += 3
+            } else {
+                out.push_byte(b)
+                i += 1
+            }
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    out.to_str() ?? raw
+}
+
+priv fn hex_val(b: u8) -> i32 {
+    if b >= '0' && b <= '9' {
+        (b - '0').to_i32()
+    } else if b >= 'a' && b <= 'f' {
+        10 + (b - 'a').to_i32()
+    } else if b >= 'A' && b <= 'F' {
+        10 + (b - 'A').to_i32()
+    } else {
+        -1
+    }
+}
+
+priv fn sync_bookmarks_bar(s: blue_blood.shell.BrowserState) needs { blue_blood.engine.webkit_ffi.WebKitHost } {
+    let buf = std.bytes.Bytes.with_capacity(512)
+    for bm in s.bookmarks {
+        buf.push_bytes(bm.title)
+        buf.push_byte('\t')
+        buf.push_bytes(bm.url)
+        buf.push_byte('\n')
+    }
+    let tsv = buf.to_str() ?? ""
+    let bytes: [u8] = tsv
+    let _ = blue_blood.engine.webkit_ffi.WebKitHost.set_bookmarks(bytes)
+}
+
+priv fn sync_chrome_and_omnibox(s: blue_blood.shell.BrowserState) needs { blue_blood.engine.webkit_ffi.WebKitHost } {
+    let idx = s.tabs.active_index
+    let active_url = s.tabs.active_url()
+    let sec_mode: i32 = if active_url.starts_with("https://") {
+        1
+    } else if active_url.starts_with("http://") {
+        2
+    } else {
+        0
+    }
+    let ph = "Search with ${s.search_engine.label()} or enter web address..."
+    let u_bytes: [u8] = active_url
+    let ph_bytes: [u8] = ph
+    let _ = blue_blood.engine.webkit_ffi.WebKitHost.set_omnibox(
+        u_bytes,
+        ph_bytes,
+        sec_mode,
+        s.is_active_bookmarked(),
+    )
+
+    let shields_up = idx >= s.tabs.tabs.len() || s.tabs.tabs[idx].shields_up
+    let counts = s.tabs.counts()
+    let sr = "${s.tabs.tabs.len()} tabs (${counts.discarded} slept) | Auto-Sleep: ${s.discarder.preset.label()}"
+    let se_label = s.search_engine.label()
+    let se_bytes: [u8] = se_label
+    let sl_bytes: [u8] = s.status_note
+    let sr_bytes: [u8] = sr
+    let _ = blue_blood.engine.webkit_ffi.WebKitHost.set_chrome(
+        s.dark_mode,
+        shields_up,
+        s.blocker.total_blocked,
+        se_bytes,
+        s.show_bookmark_bar,
+        sl_bytes,
+        sr_bytes,
+    )
+
+    for tab in s.tabs.tabs {
+        let t_bytes: [u8] = tab.title
+        let _ = blue_blood.engine.webkit_ffi.WebKitHost.set_tab_meta(tab.id, t_bytes, tab.status is .Discarded)
+    }
+}
+
+priv fn load_tab_in_webkit(s: blue_blood.shell.BrowserState, tab_ix: u64) needs { blue_blood.engine.webkit_ffi.WebKitHost } {
+    if tab_ix >= s.tabs.tabs.len() {
+        return
+    }
+    let tab_id = s.tabs.tabs[tab_ix].id
+    match s.tabs.tabs[tab_ix].kind {
+        .Internal { route } => {
+            let html = blue_blood.engine.internal_html.render_internal_page(route, s)
+            let base = route.url()
+            let h_bytes: [u8] = html
+            let b_bytes: [u8] = base
+            let _ = blue_blood.engine.webkit_ffi.WebKitHost.load_html(tab_id, h_bytes, b_bytes)
+        }
+        _ => {
+            let u_bytes: [u8] = s.tabs.tabs[tab_ix].url
+            let _ = blue_blood.engine.webkit_ffi.WebKitHost.load_url(tab_id, u_bytes)
+        }
+    }
+}
+
+priv fn persist_hybrid_settings(mut s: blue_blood.shell.BrowserState) needs { std.sys.Fs } {
+    if s.profile_db_path.is_empty() {
+        return
+    }
+    if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
+        let cfg = blue_blood.storage.settings.AppSettings {
+            dark_mode: s.dark_mode
+            vertical_tabs: s.tabs.layout is .Vertical
+            show_bookmark_bar: s.show_bookmark_bar
+            search_engine: s.search_engine
+            idle_preset: s.discarder.preset
+            https_first: s.https_upgrader.enabled
+            home_url: s.tabs.home_url.clone()
+        }
+        if (try blue_blood.storage.settings.save_app_settings(mut conn, cfg)) is .Err(_) {
+            s.status_note = "Settings save warning"
+        }
+        conn.close()
+    }
+}
+
+priv fn persist_hybrid_visit(
+    mut s: blue_blood.shell.BrowserState,
+    container: blue_blood.tabs.ContainerKind,
+    url: str,
+    title: str,
+) needs { std.sys.Fs, std.sys.Clock } {
+    if s.profile_db_path.is_empty() || url.starts_with("blood://") || !blue_blood.containers.allows_disk_persistence(container) {
+        return
+    }
+    let now_ms = (std.sys.Clock.now() / 1_000_000).to_i64()
+    if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
+        if (try blue_blood.storage.history.record_visit(mut conn, container, url, title, now_ms)) is .Err(_) {
+            s.status_note = "History sync warning"
+        }
+        if (try blue_blood.storage.history.search_history(mut conn, "", 50)) is .Ok(rows) {
+            s.persistent_history = move rows
+        }
+        conn.close()
+    }
+}
+
+priv fn persist_hybrid_bookmark(
+    mut s: blue_blood.shell.BrowserState,
+    added: bool,
+    title: str,
+    url: str,
+) needs { std.sys.Fs, std.sys.Clock } {
+    if s.profile_db_path.is_empty() {
+        return
+    }
+    let now_ms = (std.sys.Clock.now() / 1_000_000).to_i64()
+    if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
+        let ok = if added {
+            (try blue_blood.storage.bookmarks.upsert_bookmark(mut conn, title, url, "Bar", now_ms)) is .Ok(_)
+        } else {
+            (try blue_blood.storage.bookmarks.delete_bookmark(mut conn, url)) is .Ok(_)
+        }
+        if !ok {
+            s.status_note = "Bookmark sync warning"
+        }
+        conn.close()
+    }
+}
+
+priv fn persist_hybrid_session(mut s: blue_blood.shell.BrowserState) needs { std.sys.Fs } {
+    if s.profile_db_path.is_empty() {
+        return
+    }
+    if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
+        if (try blue_blood.storage.session.save_session(mut conn, s.tabs)) is .Err(_) {
+            s.status_note = "Session save warning"
+        }
+        conn.close()
+    }
+}
+
+priv fn navigate_active_hybrid(
+    mut s: blue_blood.shell.BrowserState,
+    raw_input: str,
+) needs { blue_blood.engine.webkit_ffi.WebKitHost, std.sys.Clock } {
+    let idx = s.tabs.active_index
+    if idx >= s.tabs.tabs.len() {
+        return
+    }
+    let shields_up = s.tabs.tabs[idx].shields_up
+    let res = blue_blood.url_util.resolve_omnibox(raw_input, s.search_engine)
+    let final_res = if res.kind is .HttpUrl { secure } && !secure {
+        let up = s.https_upgrader.apply(res.url, shields_up)
+        if up.upgraded {
+            blue_blood.url_util.ResolvedInput {
+                url: up.url
+                kind: .HttpUrl { secure: true }
+                display_title: res.display_title
+                sanitized_count: res.sanitized_count
+            }
+        } else {
+            move res
+        }
+    } else {
+        move res
+    }
+    if s.blocker.check_and_record(final_res.url, shields_up) {
+        s.tabs.tabs[idx].shields_blocked += 1
+        s.status_note = "Shields blocked tracker navigation: ${final_res.url}"
+        sync_chrome_and_omnibox(s)
+        return
+    }
+    s.tabs.navigate_active(move final_res)
+    s.tabs.tabs[idx].last_active_ns = std.sys.Clock.now()
+    s.omnibox_text = s.tabs.active_url()
+    s.status_note = "Loading ${s.omnibox_text}"
+    load_tab_in_webkit(s, idx)
+    sync_chrome_and_omnibox(s)
+}
+
+priv fn open_new_tab_hybrid(
+    mut s: blue_blood.shell.BrowserState,
+    raw_url: str,
+    container: blue_blood.tabs.ContainerKind,
+) needs { blue_blood.engine.webkit_ffi.WebKitHost, std.sys.Clock } {
+    let res = blue_blood.url_util.resolve_omnibox(raw_url, s.search_engine)
+    let new_id = s.tabs.open_tab(move res, container)
+    let idx = s.tabs.active_index
+    if idx < s.tabs.tabs.len() {
+        s.tabs.tabs[idx].last_active_ns = std.sys.Clock.now()
+    }
+    let _ = blue_blood.engine.webkit_ffi.WebKitHost.create_tab(
+        new_id,
+        container_to_i32(container),
+        container is .Private,
+    )
+    let _ = blue_blood.engine.webkit_ffi.WebKitHost.select_tab(new_id)
+    load_tab_in_webkit(s, idx)
+    s.omnibox_text = s.tabs.active_url()
+    s.status_note = "Opened ${container.label()} tab"
+    sync_chrome_and_omnibox(s)
+}
+
+priv fn sleep_background_tabs_hybrid(
+    mut s: blue_blood.shell.BrowserState,
+) needs { blue_blood.engine.webkit_ffi.WebKitHost } {
+    let slept = s.tabs.discard_all_background()
+    for tab in s.tabs.tabs {
+        if tab.status is .Discarded {
+            let _ = blue_blood.engine.webkit_ffi.WebKitHost.sleep_tab(tab.id)
+        }
+    }
+    s.status_note = "Auto-Sleep reclaimed RAM for $slept background tab(s)"
+    sync_chrome_and_omnibox(s)
+}
+
+priv fn handle_internal_action(
+    mut s: blue_blood.shell.BrowserState,
+    uri: str,
+) needs { blue_blood.engine.webkit_ffi.WebKitHost, std.sys.Clock, std.sys.Fs } {
+    if uri.starts_with("blood://") {
+        navigate_active_hybrid(mut s, uri)
+        return
+    }
+    if uri.starts_with("bb-action://search?q=") {
+        let enc = uri[21..uri.len()].clone()
+        let query = decode_percent_query(enc)
+        navigate_active_hybrid(mut s, query)
+        return
+    }
+    if uri == "bb-action://toggle-theme" {
+        s.dark_mode = !s.dark_mode
+        persist_hybrid_settings(mut s)
+        s.status_note = if s.dark_mode { "Warm Blue Dark enabled" } else { "Warm Porcelain Light enabled" }
+        load_tab_in_webkit(s, s.tabs.active_index)
+        sync_chrome_and_omnibox(s)
+        return
+    }
+    if uri == "bb-action://cycle-search" {
+        s.search_engine = s.search_engine.next()
+        persist_hybrid_settings(mut s)
+        s.status_note = "Default search: ${s.search_engine.label()}"
+        load_tab_in_webkit(s, s.tabs.active_index)
+        sync_chrome_and_omnibox(s)
+        return
+    }
+    if uri == "bb-action://toggle-shields" {
+        let idx = s.tabs.active_index
+        if idx < s.tabs.tabs.len() {
+            let next_up = !s.tabs.tabs[idx].shields_up
+            s.tabs.tabs[idx].shields_up = next_up
+            let rules_json = blue_blood.shields.webkit_rules.compile_webkit_content_filter_json(s.blocker)
+            let j_bytes: [u8] = rules_json
+            let _ = blue_blood.engine.webkit_ffi.WebKitHost.apply_shields_json(j_bytes, next_up)
+            s.status_note = if next_up { "BlueBlood Shields ENABLED" } else { "BlueBlood Shields PAUSED" }
+            load_tab_in_webkit(s, idx)
+            sync_chrome_and_omnibox(s)
+        }
+        return
+    }
+    if uri == "bb-action://sleep-bg" {
+        sleep_background_tabs_hybrid(mut s)
+        load_tab_in_webkit(s, s.tabs.active_index)
+        return
+    }
+    if uri == "bb-action://new-private" {
+        open_new_tab_hybrid(mut s, "blood://newtab", .Private)
+    }
+}
+
+/// Launch BlueBlood v0.03 Hybrid Browser (Pure-Blood Core + Native Fedora WebKitGTK 4.1).
+pub fn run_hybrid_window(
+    move state: blue_blood.shell.BrowserState,
+    profile_dir: str,
+) -> u8 needs {
+    blue_blood.engine.webkit_ffi.WebKitHost,
+    std.sys.Clock,
+    std.sys.Fs,
+} {
+    let title = "BlueBlood Browser v0.03"
+    let t_bytes: [u8] = title
+    let p_bytes: [u8] = profile_dir
+    let rc = blue_blood.engine.webkit_ffi.WebKitHost.init_host(t_bytes, 1280, 820, state.dark_mode, p_bytes)
+    if rc != 0 {
+        return 1
+    }
+
+    // Compile Blood's ShieldsBlocker rules into WebKit's native C++ content filter!
+    let filter_json = blue_blood.shields.webkit_rules.compile_webkit_content_filter_json(state.blocker)
+    let fj_bytes: [u8] = filter_json
+    let _ = blue_blood.engine.webkit_ffi.WebKitHost.apply_shields_json(fj_bytes, true)
+
+    sync_bookmarks_bar(state)
+
+    // Materialize initial or session-restored tabs in WebKitGTK.
+    for i in 0..state.tabs.tabs.len() {
+        let tid = state.tabs.tabs[i].id
+        let c = state.tabs.tabs[i].container
+        let _ = blue_blood.engine.webkit_ffi.WebKitHost.create_tab(tid, container_to_i32(c), c is .Private)
+        if i == state.tabs.active_index {
+            let _ = blue_blood.engine.webkit_ffi.WebKitHost.select_tab(tid)
+            load_tab_in_webkit(state, i)
+        }
+    }
+    sync_chrome_and_omnibox(state)
+
+    let ev_buf = Vec.with_capacity<u8>(4096)
+    for _ in 0..4096 {
+        ev_buf.push(0u8)
+    }
+
+    let last_sweep_ns = std.sys.Clock.now()
+    let running = true
+    while running {
+        let alive = blue_blood.engine.webkit_ffi.WebKitHost.pump(32)
+        if alive == 0 {
+            break
+        }
+
+        let drained: u64 = 0
+        while drained < 64 {
+            let ev_kind: i32 = EV_NONE
+            let ev_tab: u64 = 0
+            let ev_flag: i32 = 0
+            let nbytes = blue_blood.engine.webkit_ffi.WebKitHost.poll_event(
+                mut ev_kind,
+                mut ev_tab,
+                mut ev_flag,
+                mut ev_buf.view_of_mut(),
+            )
+            if ev_kind == EV_NONE {
+                break
+            }
+            drained += 1
+
+            let ev_str = if nbytes > 0 {
+                let nb = nbytes.to_u64()
+                let b = std.bytes.Bytes.with_capacity(nb)
+                b.push_bytes(ev_buf.view_of()[0..nb])
+                b.to_str() ?? ""
+            } else {
+                ""
+            }
+
+            if ev_kind == EV_QUIT {
+                running = false
+                break
+            } else if ev_kind == EV_OMNIBOX_SUBMIT {
+                navigate_active_hybrid(mut state, ev_str)
+            } else if ev_kind == EV_NEW_TAB {
+                open_new_tab_hybrid(mut state, "blood://newtab", i32_to_container(ev_flag))
+            } else if ev_kind == EV_OPEN_NEW_TAB {
+                let cur_c = if state.tabs.active_index < state.tabs.tabs.len() {
+                    state.tabs.tabs[state.tabs.active_index].container
+                } else {
+                    blue_blood.tabs.ContainerKind.Personal
+                }
+                open_new_tab_hybrid(mut state, ev_str, cur_c)
+            } else if ev_kind == EV_CLOSE_TAB {
+                if find_tab_idx(state, ev_tab) is .Some(tix) {
+                    let was_single = state.tabs.tabs.len() == 1
+                    let closed = state.tabs.close_tab(tix, false)
+                    if closed {
+                        if was_single {
+                            load_tab_in_webkit(state, 0)
+                        } else {
+                            let _ = blue_blood.engine.webkit_ffi.WebKitHost.close_tab(ev_tab)
+                            let next_id = active_tab_id(state)
+                            let _ = blue_blood.engine.webkit_ffi.WebKitHost.select_tab(next_id)
+                        }
+                        state.omnibox_text = state.tabs.active_url()
+                        state.status_note = "Closed tab (Ctrl+Shift+T to reopen)"
+                        sync_chrome_and_omnibox(state)
+                    }
+                }
+            } else if ev_kind == EV_REOPEN_CLOSED {
+                if state.tabs.reopen_closed() {
+                    let idx = state.tabs.active_index
+                    let tid = state.tabs.tabs[idx].id
+                    let c = state.tabs.tabs[idx].container
+                    let _ = blue_blood.engine.webkit_ffi.WebKitHost.create_tab(tid, container_to_i32(c), c is .Private)
+                    let _ = blue_blood.engine.webkit_ffi.WebKitHost.select_tab(tid)
+                    load_tab_in_webkit(state, idx)
+                    state.omnibox_text = state.tabs.active_url()
+                    state.status_note = "Reopened closed tab"
+                    sync_chrome_and_omnibox(state)
+                }
+            } else if ev_kind == EV_SWITCH_TAB {
+                if find_tab_idx(state, ev_tab) is .Some(tix) {
+                    let was_slept = state.tabs.tabs[tix].status is .Discarded
+                    if state.tabs.switch_to(tix) {
+                        state.tabs.tabs[tix].last_active_ns = std.sys.Clock.now()
+                        let _ = blue_blood.engine.webkit_ffi.WebKitHost.select_tab(ev_tab)
+                        if was_slept {
+                            load_tab_in_webkit(state, tix)
+                        }
+                        state.omnibox_text = state.tabs.active_url()
+                        sync_chrome_and_omnibox(state)
+                    }
+                }
+            } else if ev_kind == EV_BACK {
+                let _ = blue_blood.engine.webkit_ffi.WebKitHost.nav_cmd(active_tab_id(state), 1)
+            } else if ev_kind == EV_FORWARD {
+                let _ = blue_blood.engine.webkit_ffi.WebKitHost.nav_cmd(active_tab_id(state), 2)
+            } else if ev_kind == EV_RELOAD {
+                let idx = state.tabs.active_index
+                if idx < state.tabs.tabs.len() && (state.tabs.tabs[idx].kind is .Internal { .. }) {
+                    load_tab_in_webkit(state, idx)
+                } else {
+                    let _ = blue_blood.engine.webkit_ffi.WebKitHost.nav_cmd(active_tab_id(state), 3)
+                }
+            } else if ev_kind == EV_HOME {
+                let home = state.tabs.home_url.clone()
+                navigate_active_hybrid(mut state, home)
+            } else if ev_kind == EV_TOGGLE_BOOKMARK {
+                let url = state.tabs.active_url()
+                let idx = state.tabs.active_index
+                let title = if idx < state.tabs.tabs.len() {
+                    state.tabs.tabs[idx].title.clone()
+                } else {
+                    url.clone()
+                }
+                if state.is_active_bookmarked() {
+                    let kept: Vec<blue_blood.msg.BookmarkItem> = []
+                    for bm in state.bookmarks {
+                        if bm.url != url {
+                            kept.push(blue_blood.msg.BookmarkItem {
+                                title: bm.title.clone()
+                                url: bm.url.clone()
+                                folder: bm.folder.clone()
+                            })
+                        }
+                    }
+                    state.bookmarks = move kept
+                    persist_hybrid_bookmark(mut state, false, title, url)
+                    state.status_note = "Removed bookmark"
+                } else {
+                    state.bookmarks.push(blue_blood.msg.BookmarkItem { title: title.clone(), url: url.clone() })
+                    persist_hybrid_bookmark(mut state, true, title, url)
+                    state.status_note = "Bookmarked $title"
+                }
+                sync_bookmarks_bar(state)
+                sync_chrome_and_omnibox(state)
+            } else if ev_kind == EV_TOGGLE_SHIELDS {
+                handle_internal_action(mut state, "bb-action://toggle-shields")
+            } else if ev_kind == EV_TOGGLE_THEME {
+                handle_internal_action(mut state, "bb-action://toggle-theme")
+            } else if ev_kind == EV_CYCLE_SEARCH {
+                handle_internal_action(mut state, "bb-action://cycle-search")
+            } else if ev_kind == EV_SLEEP_BG {
+                sleep_background_tabs_hybrid(mut state)
+            } else if ev_kind == EV_TOGGLE_DEVTOOLS {
+                let _ = blue_blood.engine.webkit_ffi.WebKitHost.nav_cmd(active_tab_id(state), 4)
+            } else if ev_kind == EV_ZOOM_DELTA {
+                let idx = state.tabs.active_index
+                if idx < state.tabs.tabs.len() {
+                    if ev_flag > 0 {
+                        state.tabs.tabs[idx].zoom += 0.1
+                    } else if ev_flag < 0 {
+                        state.tabs.tabs[idx].zoom -= 0.1
+                    } else {
+                        state.tabs.tabs[idx].zoom = 1.0
+                    }
+                    let pct = (state.tabs.tabs[idx].zoom * 100.0).to_i32()
+                    let _ = blue_blood.engine.webkit_ffi.WebKitHost.set_zoom(state.tabs.tabs[idx].id, pct)
+                    state.status_note = "Zoom: $pct%"
+                    sync_chrome_and_omnibox(state)
+                }
+            } else if ev_kind == EV_URI_CHANGED {
+                if !ev_str.is_empty() && find_tab_idx(state, ev_tab) is .Some(tix) {
+                    if !ev_str.starts_with("blood://") {
+                        state.tabs.tabs[tix].url = ev_str.clone()
+                        state.tabs.tabs[tix].kind = .HttpUrl { secure: ev_str.starts_with("https://") }
+                        let ttitle = state.tabs.tabs[tix].title.clone()
+                        let c = state.tabs.tabs[tix].container
+                        persist_hybrid_visit(mut state, c, ev_str, ttitle)
+                    }
+                    if tix == state.tabs.active_index {
+                        state.omnibox_text = state.tabs.active_url()
+                        state.status_note = "Loaded ${state.omnibox_text}"
+                        sync_chrome_and_omnibox(state)
+                    }
+                }
+            } else if ev_kind == EV_TITLE_CHANGED {
+                if !ev_str.is_empty() && find_tab_idx(state, ev_tab) is .Some(tix) {
+                    state.tabs.tabs[tix].title = ev_str.clone()
+                    let u = state.tabs.tabs[tix].url.clone()
+                    let c = state.tabs.tabs[tix].container
+                    persist_hybrid_visit(mut state, c, u, ev_str)
+                    sync_chrome_and_omnibox(state)
+                }
+            } else if ev_kind == EV_LOAD_PROGRESS {
+                if ev_tab == active_tab_id(state) && ev_flag >= 100 {
+                    state.status_note = "Ready — ${state.tabs.active_url()}"
+                    sync_chrome_and_omnibox(state)
+                }
+            } else if ev_kind == EV_INTERNAL_ACTION {
+                handle_internal_action(mut state, ev_str)
+            } else if ev_kind == EV_DOWNLOAD_EVENT {
+                state.status_note = "Download started via WebKitGTK: $ev_str"
+                sync_chrome_and_omnibox(state)
+            }
+        }
+
+        // Periodic Auto-Sleep sweep every 10 seconds to terminate idle background WebProcesses!
+        let now_ns = std.sys.Clock.now()
+        if now_ns > last_sweep_ns && (now_ns - last_sweep_ns) >= 10_000_000_000 {
+            last_sweep_ns = now_ns
+            let rep = state.discarder.sweep_at(mut state.tabs, now_ns)
+            if rep.slept_count > 0 {
+                for tab in state.tabs.tabs {
+                    if tab.status is .Discarded {
+                        let _ = blue_blood.engine.webkit_ffi.WebKitHost.sleep_tab(tab.id)
+                    }
+                }
+                state.status_note = "Auto-Sleep paused ${rep.slept_count} idle tab(s) to save RAM"
+                sync_chrome_and_omnibox(state)
+            }
+        }
+    }
+
+    persist_hybrid_session(mut state)
+    blue_blood.engine.webkit_ffi.WebKitHost.shutdown()
+    0
+}

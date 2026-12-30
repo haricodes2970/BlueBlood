@@ -158,6 +158,7 @@ pub fn main() -> u8 {
         std.sys.Host,
         std.tasks.PoolTasks,
         ui.WindowHost,
+        blue_blood.engine.webkit_ffi.WebKitHost,
         tls.openssl.Sys,
         tls.openssl.Live,
         crypto.openssl.Sys,
@@ -202,13 +203,28 @@ pub fn main() -> u8 {
                     std.sys.IoError { .. } => 1
                 }
             }
+            if first == "--lite" {
+                let state = if args.len() > 1 {
+                    blue_blood.shell.BrowserState.with_initial_url(args[1])
+                } else {
+                    blue_blood.shell.BrowserState.new()
+                }
+                state.attach_profile_db(blue_blood.storage.db.default_profile_db_path())
+                return launch_gui_with_worker(move state)
+            }
             let state = blue_blood.shell.BrowserState.with_initial_url(first)
             state.attach_profile_db(blue_blood.storage.db.default_profile_db_path())
-            return launch_gui_with_worker(move state)
+            return blue_blood.engine.webkit_host.run_hybrid_window(
+                move state,
+                blue_blood.storage.db.default_profile_dir(),
+            )
         }
 
         let state = blue_blood.shell.BrowserState.new()
         state.attach_profile_db(blue_blood.storage.db.default_profile_db_path())
-        launch_gui_with_worker(move state)
+        blue_blood.engine.webkit_host.run_hybrid_window(
+            move state,
+            blue_blood.storage.db.default_profile_dir(),
+        )
     }
 }

@@ -1,0 +1,262 @@
+namespace blue_blood.engine.internal_html
+
+priv fn html_escape(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len() + 16)
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if b == '&' {
+            out.push_bytes("&amp;")
+        } else if b == '<' {
+            out.push_bytes("&lt;")
+        } else if b == '>' {
+            out.push_bytes("&gt;")
+        } else if b == '"' {
+            out.push_bytes("&quot;")
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn push_bbb_shield_svg(mut out: std.bytes.Bytes, size_px: u64) {
+    out.push_bytes("<svg xmlns='http://www.w3.org/2000/svg' width='$size_px' height='$size_px' viewBox='0 0 64 64'>")
+    out.push_bytes("<defs><linearGradient id='bbg' x1='0' y1='0' x2='1' y2='1'>")
+    out.push_bytes("<stop offset='0%' stop-color='#60A5FA'/>")
+    out.push_bytes("<stop offset='55%' stop-color='#2563EB'/>")
+    out.push_bytes("<stop offset='100%' stop-color='#1E3A8A'/>")
+    out.push_bytes("</linearGradient></defs>")
+    out.push_bytes("<polygon points='32,3 57,15 53,45 32,61 11,45 7,15' fill='url(#bbg)' stroke='#93C5FD' stroke-width='2.2'/>")
+    out.push_bytes("<polygon points='32,9 51,19 48,42 32,55 16,42 13,19' fill='#0F172A' fill-opacity='0.34'/>")
+    out.push_bytes("<text x='32' y='41' text-anchor='middle' font-family='system-ui,sans-serif' font-weight='800' font-size='27' fill='#FFFFFF'>B</text>")
+    out.push_bytes("<text x='15.5' y='35' text-anchor='middle' font-family='system-ui,sans-serif' font-weight='700' font-size='11' fill='#BFDBFE'>B</text>")
+    out.push_bytes("<text x='48.5' y='35' text-anchor='middle' font-family='system-ui,sans-serif' font-weight='700' font-size='11' fill='#BFDBFE'>B</text>")
+    out.push_bytes("</svg>")
+}
+
+priv fn page_shell(title: str, dark: bool, body_html: str) -> str {
+    let bg = if dark { "#090D16" } else { "#F4F7FB" }
+    let fg = if dark { "#EFF6FF" } else { "#0F172A" }
+    let muted = if dark { "#94A3B8" } else { "#475569" }
+    let card = if dark { "#0F172A" } else { "#FFFFFF" }
+    let card_border = if dark { "#1E2E4A" } else { "#CBD8EB" }
+    let input_bg = if dark { "#0A1120" } else { "#FFFFFF" }
+    let accent = if dark { "#3B82F6" } else { "#2563EB" }
+    let accent_soft = if dark { "#172744" } else { "#DBEAFE" }
+    let accent_hi = if dark { "#93C5FD" } else { "#1D4ED8" }
+
+    let esc_title = html_escape(title)
+    let out = std.bytes.Bytes.with_capacity(body_html.len() + 2048)
+    out.push_bytes("<!doctype html><html><head><meta charset='utf-8'><title>$esc_title</title><style>")
+    out.push_bytes("*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}")
+    out.push_bytes("body{background:$bg;color:$fg;min-height:100vh;padding:36px 24px;line-height:1.5}")
+    out.push_bytes(".wrap{max-width:960px;margin:0 auto}")
+    out.push_bytes(".hero{display:flex;flex-direction:column;align-items:center;text-align:center;gap:14px;margin-bottom:28px}")
+    out.push_bytes(".hero h1{font-size:28px;font-weight:800;letter-spacing:-0.02em}")
+    out.push_bytes(".sub{color:$muted;font-size:14px}")
+    out.push_bytes(".search-form{display:flex;gap:10px;width:100%;max-width:640px;margin-top:6px}")
+    out.push_bytes(".search-input{flex:1;background:$input_bg;color:$fg;border:1.5px solid $card_border;border-radius:999px;padding:12px 20px;font-size:15px;outline:none}")
+    out.push_bytes(".search-input:focus{border-color:$accent;box-shadow:0 0 0 3px rgba(59,130,246,0.22)}")
+    out.push_bytes(".btn{background:$accent;color:#fff;border:none;border-radius:999px;padding:10px 20px;font-weight:700;font-size:13.5px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px}")
+    out.push_bytes(".btn-ghost{background:$accent_soft;color:$accent_hi;border:1px solid $card_border}")
+    out.push_bytes(".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin-top:20px}")
+    out.push_bytes(".tile{background:$card;border:1px solid $card_border;border-radius:14px;padding:14px 16px;text-decoration:none;color:$fg;display:flex;flex-direction:column;gap:4px;transition:border-color .15s,transform .15s}")
+    out.push_bytes(".tile:hover{border-color:$accent;transform:translateY(-2px)}")
+    out.push_bytes(".tile-title{font-weight:700;font-size:14px}")
+    out.push_bytes(".tile-url{color:$muted;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}")
+    out.push_bytes(".card{background:$card;border:1px solid $card_border;border-radius:16px;padding:22px 24px;margin-bottom:16px}")
+    out.push_bytes(".card h2{font-size:18px;font-weight:750;margin-bottom:10px}")
+    out.push_bytes(".pills{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:6px}")
+    out.push_bytes(".pill{background:$accent_soft;color:$accent_hi;border:1px solid $card_border;border-radius:999px;padding:4px 12px;font-size:12px;font-weight:600}")
+    out.push_bytes("table{width:100%;border-collapse:collapse;margin-top:10px;font-size:13.5px}")
+    out.push_bytes("th,td{text-align:left;padding:9px 10px;border-bottom:1px solid $card_border}")
+    out.push_bytes("th{color:$muted;font-weight:650;font-size:12px;text-transform:uppercase;letter-spacing:0.04em}")
+    out.push_bytes("a.link{color:$accent_hi;text-decoration:none} a.link:hover{text-decoration:underline}")
+    out.push_bytes("kbd{background:$accent_soft;color:$accent_hi;border:1px solid $card_border;border-radius:6px;padding:2px 7px;font-size:12px;font-family:monospace;font-weight:700}")
+    out.push_bytes("</style></head><body><div class='wrap'>")
+    out.push_bytes(body_html)
+    out.push_bytes("</div></body></html>")
+    out.to_str() ?? ""
+}
+
+priv fn render_newtab(s: blue_blood.shell.BrowserState) -> str {
+    let counts = s.tabs.counts()
+    let engine = html_escape(s.search_engine.label())
+    let rules = s.blocker.rule_count()
+    let blocked = s.blocker.total_blocked
+    let b = std.bytes.Bytes.with_capacity(3072)
+    b.push_bytes("<div class='hero'>")
+    push_bbb_shield_svg(mut b, 68)
+    b.push_bytes("<h1>BlueBlood Browser</h1>")
+    b.push_bytes("<p class='sub'>v0.03 Hybrid — Pure-Blood Core + Native Fedora WebKitGTK | Zero Bloat</p>")
+    b.push_bytes("<form class='search-form' onsubmit=\"event.preventDefault();var q=document.getElementById('q').value.trim();if(q){window.location='bb-action://search?q='+encodeURIComponent(q);}\">")
+    b.push_bytes("<input id='q' class='search-input' type='text' autofocus placeholder='Search with $engine or type a URL (e.g. youtube.com)...'/>")
+    b.push_bytes("<button class='btn' type='submit'>Search</button></form>")
+    b.push_bytes("<div class='pills'>")
+    b.push_bytes("<span class='pill'>Search: $engine</span>")
+    b.push_bytes("<span class='pill'>Tabs: ${counts.active} active / ${counts.discarded} slept</span>")
+    b.push_bytes("<span class='pill'>Shields: $rules rules ($blocked blocked)</span>")
+    b.push_bytes("<span class='pill'>SQLite WAL + OpenSSL 3</span>")
+    b.push_bytes("</div></div>")
+    b.push_bytes("<div class='grid'>")
+    b.push_bytes("<a class='tile' href='https://www.youtube.com'><div class='tile-title'>YouTube</div><div class='tile-url'>youtube.com (1080p/4K VA-API)</div></a>")
+    b.push_bytes("<a class='tile' href='https://duckduckgo.com'><div class='tile-title'>DuckDuckGo</div><div class='tile-url'>Private Search</div></a>")
+    b.push_bytes("<a class='tile' href='https://github.com/haricodes2970/BlueBlood'><div class='tile-title'>BlueBlood Repo</div><div class='tile-url'>github.com/haricodes2970/BlueBlood</div></a>")
+    b.push_bytes("<a class='tile' href='https://blood-lang.org'><div class='tile-title'>Blood Language</div><div class='tile-url'>blood-lang.org</div></a>")
+    b.push_bytes("<a class='tile' href='https://en.wikipedia.org'><div class='tile-title'>Wikipedia</div><div class='tile-url'>Free Encyclopedia</div></a>")
+    b.push_bytes("<a class='tile' href='blood://memory'><div class='tile-title'>RAM Profiler</div><div class='tile-url'>blood://memory</div></a>")
+    b.push_bytes("<a class='tile' href='blood://shields'><div class='tile-title'>Shields Privacy</div><div class='tile-url'>blood://shields</div></a>")
+    b.push_bytes("<a class='tile' href='blood://settings'><div class='tile-title'>Settings</div><div class='tile-url'>blood://settings</div></a>")
+    b.push_bytes("</div>")
+    b.push_bytes("<div style='display:flex;gap:10px;justify-content:center;margin-top:22px;flex-wrap:wrap'>")
+    b.push_bytes("<a class='btn btn-ghost' href='blood://history'>History</a>")
+    b.push_bytes("<a class='btn btn-ghost' href='blood://bookmarks'>Bookmarks</a>")
+    b.push_bytes("<a class='btn btn-ghost' href='blood://shortcuts'>Shortcuts</a>")
+    b.push_bytes("<a class='btn btn-ghost' href='blood://about'>About v0.03</a>")
+    b.push_bytes("<a class='btn btn-ghost' href='bb-action://new-private'>+ Private Tab</a>")
+    b.push_bytes("</div>")
+    page_shell("New Tab — BlueBlood", s.dark_mode, b.to_str() ?? "")
+}
+
+priv fn render_memory(s: blue_blood.shell.BrowserState) -> str {
+    let counts = s.tabs.counts()
+    let b = std.bytes.Bytes.with_capacity(2048)
+    b.push_bytes("<div class='card'><h2>BlueBlood Memory &amp; Auto-Sleep Profiler</h2>")
+    b.push_bytes("<p class='sub'>Active: ${counts.active} | Background: ${counts.background} | Slept: ${counts.discarded} | Idle Auto-Sleep: ${html_escape(s.discarder.preset.label())}</p>")
+    b.push_bytes("<div style='margin-top:14px;display:flex;gap:10px'>")
+    b.push_bytes("<a class='btn' href='bb-action://sleep-bg'>Sleep All Background Tabs Now</a>")
+    b.push_bytes("<a class='btn btn-ghost' href='blood://newtab'>Back to New Tab</a>")
+    b.push_bytes("</div>")
+    b.push_bytes("<table><thead><tr><th>ID</th><th>Title</th><th>Container</th><th>State</th><th>Blood Meta</th><th>URL</th></tr></thead><tbody>")
+    for tab in s.tabs.tabs {
+        let t = html_escape(tab.title)
+        let u = html_escape(tab.url)
+        let c = html_escape(tab.container.label())
+        let st = match tab.status {
+            .Active => "Active"
+            .Background => "Background"
+            .Discarded => "Slept (< 1 KB)"
+        }
+        let eb = tab.estimated_bytes()
+        b.push_bytes("<tr><td>#${tab.id}</td><td>$t</td><td>$c</td><td>$st</td><td>$eb B</td><td><a class='link' href='$u'>$u</a></td></tr>")
+    }
+    b.push_bytes("</tbody></table></div>")
+    page_shell("Memory Profiler — BlueBlood", s.dark_mode, b.to_str() ?? "")
+}
+
+priv fn render_shields(s: blue_blood.shell.BrowserState) -> str {
+    let idx = s.tabs.active_index
+    let sh_on = idx >= s.tabs.tabs.len() || s.tabs.tabs[idx].shields_up
+    let state_txt = if sh_on { "ENABLED (Native WebKit Content Filter + Blood Pre-Socket Gate)" } else { "PAUSED for Active Tab" }
+    let https_txt = if s.https_upgrader.enabled { "ON" } else { "OFF" }
+    let b = std.bytes.Bytes.with_capacity(2048)
+    b.push_bytes("<div class='card'><h2>BlueBlood Shields — Zero-Bloat Privacy Engine</h2>")
+    b.push_bytes("<p class='sub'>Status: $state_txt | Active Rules: ${s.blocker.rule_count()} | HTTPS-First: $https_txt</p>")
+    b.push_bytes("<div style='margin-top:14px;display:flex;gap:10px'>")
+    b.push_bytes("<a class='btn' href='bb-action://toggle-shields'>Toggle Shields</a>")
+    b.push_bytes("<a class='btn btn-ghost' href='blood://newtab'>New Tab</a>")
+    b.push_bytes("</div></div>")
+    b.push_bytes("<div class='card'><h2>Compiled Ad &amp; Tracker Blocklist</h2><div class='pills' style='justify-content:flex-start'>")
+    let limit = if s.blocker.rule_domains.len() > 25 { 25 } else { s.blocker.rule_domains.len() }
+    for i in 0..limit {
+        let d = html_escape(s.blocker.rule_domains[i])
+        b.push_bytes("<span class='pill'>||$d^</span>")
+    }
+    b.push_bytes("</div></div>")
+    page_shell("Shields — BlueBlood", s.dark_mode, b.to_str() ?? "")
+}
+
+priv fn render_history(s: blue_blood.shell.BrowserState) -> str {
+    let b = std.bytes.Bytes.with_capacity(2048)
+    b.push_bytes("<div class='card'><h2>Browsing History (SQLite WAL)</h2>")
+    b.push_bytes("<p class='sub'>Private tabs use ephemeral memory-only WebKit storage and never touch SQLite.</p>")
+    b.push_bytes("<table><thead><tr><th>Title</th><th>URL</th><th>Visits</th></tr></thead><tbody>")
+    if s.persistent_history.is_empty() {
+        b.push_bytes("<tr><td colspan='3' class='sub'>No history recorded yet (Private container tabs are never written to SQLite).</td></tr>")
+    } else {
+        for h in s.persistent_history {
+            let t = html_escape(h.title)
+            let u = html_escape(h.url)
+            b.push_bytes("<tr><td><a class='link' href='$u'>$t</a></td><td>$u</td><td>${h.visit_count}</td></tr>")
+        }
+    }
+    b.push_bytes("</tbody></table></div>")
+    page_shell("History — BlueBlood", s.dark_mode, b.to_str() ?? "")
+}
+
+priv fn render_bookmarks(s: blue_blood.shell.BrowserState) -> str {
+    let b = std.bytes.Bytes.with_capacity(1024)
+    b.push_bytes("<div class='card'><h2>Bookmarks</h2><div class='grid'>")
+    for bm in s.bookmarks {
+        let t = html_escape(bm.title)
+        let u = html_escape(bm.url)
+        b.push_bytes("<a class='tile' href='$u'><div class='tile-title'>$t</div><div class='tile-url'>$u</div></a>")
+    }
+    b.push_bytes("</div></div>")
+    page_shell("Bookmarks — BlueBlood", s.dark_mode, b.to_str() ?? "")
+}
+
+priv fn render_settings(s: blue_blood.shell.BrowserState) -> str {
+    let theme = if s.dark_mode { "Warm Blue Dark (Sapphire &amp; Twilight)" } else { "Warm Porcelain Light" }
+    let eng = html_escape(s.search_engine.label())
+    let b = std.bytes.Bytes.with_capacity(1536)
+    b.push_bytes("<div class='card'><h2>BlueBlood Settings</h2><table><tbody>")
+    b.push_bytes("<tr><td><strong>Theme Palette</strong></td><td>$theme</td><td><a class='btn btn-ghost' href='bb-action://toggle-theme'>Switch Theme</a></td></tr>")
+    b.push_bytes("<tr><td><strong>Default Search Engine</strong></td><td>$eng</td><td><a class='btn btn-ghost' href='bb-action://cycle-search'>Cycle Engine</a></td></tr>")
+    b.push_bytes("<tr><td><strong>Ad &amp; Tracker Shields</strong></td><td>${s.blocker.rule_count()} compiled rules</td><td><a class='btn btn-ghost' href='bb-action://toggle-shields'>Toggle Shields</a></td></tr>")
+    b.push_bytes("<tr><td><strong>Idle Tab Auto-Sleep</strong></td><td>${html_escape(s.discarder.preset.label())}</td><td><a class='btn btn-ghost' href='bb-action://sleep-bg'>Sleep Background</a></td></tr>")
+    b.push_bytes("<tr><td><strong>Pure-Blood Lite Engine</strong></td><td>Zero-JS ultra-low-memory mode</td><td>Run <code>./blue_blood --lite</code></td></tr>")
+    b.push_bytes("</tbody></table></div>")
+    page_shell("Settings — BlueBlood", s.dark_mode, b.to_str() ?? "")
+}
+
+priv fn render_shortcuts(s: blue_blood.shell.BrowserState) -> str {
+    let b = std.bytes.Bytes.with_capacity(1536)
+    b.push_bytes("<div class='card'><h2>Keyboard Shortcuts</h2><table><tbody>")
+    b.push_bytes("<tr><td><kbd>Ctrl+L</kbd></td><td>Focus Omnibox address bar</td></tr>")
+    b.push_bytes("<tr><td><kbd>Ctrl+T</kbd></td><td>Open New Tab</td></tr>")
+    b.push_bytes("<tr><td><kbd>Ctrl+Shift+T</kbd></td><td>Reopen Last Closed Tab</td></tr>")
+    b.push_bytes("<tr><td><kbd>Ctrl+Shift+N</kbd></td><td>Open Ephemeral Private Tab</td></tr>")
+    b.push_bytes("<tr><td><kbd>Ctrl+W</kbd></td><td>Close Active Tab</td></tr>")
+    b.push_bytes("<tr><td><kbd>Ctrl+R</kbd></td><td>Reload Active Tab</td></tr>")
+    b.push_bytes("<tr><td><kbd>Ctrl+D</kbd></td><td>Bookmark / Unbookmark Page</td></tr>")
+    b.push_bytes("<tr><td><kbd>Ctrl+Shift+I</kbd></td><td>Open WebKit Developer Inspector</td></tr>")
+    b.push_bytes("<tr><td><kbd>Alt+Left</kbd> / <kbd>Alt+Right</kbd></td><td>Back / Forward</td></tr>")
+    b.push_bytes("<tr><td><kbd>Alt+Home</kbd></td><td>Go Home</td></tr>")
+    b.push_bytes("<tr><td><kbd>Ctrl+=</kbd> / <kbd>Ctrl+-</kbd> / <kbd>Ctrl+0</kbd></td><td>Zoom In / Out / Reset 100%</td></tr>")
+    b.push_bytes("<tr><td><kbd>Ctrl+Q</kbd></td><td>Save Session &amp; Quit BlueBlood</td></tr>")
+    b.push_bytes("</tbody></table></div>")
+    page_shell("Shortcuts — BlueBlood", s.dark_mode, b.to_str() ?? "")
+}
+
+priv fn render_about(s: blue_blood.shell.BrowserState) -> str {
+    let b = std.bytes.Bytes.with_capacity(1536)
+    b.push_bytes("<div class='card'><div style='display:flex;align-items:center;gap:16px;margin-bottom:14px'>")
+    push_bbb_shield_svg(mut b, 64)
+    b.push_bytes("<div><h2>BlueBlood Browser v0.03</h2><p class='sub'>Hybrid Pure-Blood Core + Native Fedora WebKitGTK 4.1 | Warm Blue &amp; BBB | OpenSSL 3 | Zero-GC</p></div></div>")
+    b.push_bytes("<p style='margin-bottom:10px'><strong>Blood Core Ownership:</strong> Tab lifecycle, Container isolation (Personal/Work/Banking/Shopping/Private), Shields rules, SQLite WAL profile (History, Bookmarks, Settings, Session Restore, OpenSSL 3 AES-256-GCM Vault), and Idle Auto-Sleep.</p>")
+    b.push_bytes("<p style='margin-bottom:10px'><strong>Native Web Engine:</strong> Hardware-accelerated Fedora WebKitGTK 4.1 (JavaScriptCore JIT, HTML5/CSS3, GStreamer/VA-API 1080p/4K video, native Web Inspector).</p>")
+    b.push_bytes("<p><strong>Repository:</strong> <a class='link' href='https://github.com/haricodes2970/BlueBlood'>github.com/haricodes2970/BlueBlood</a></p>")
+    b.push_bytes("</div>")
+    page_shell("About BlueBlood v0.03", s.dark_mode, b.to_str() ?? "")
+}
+
+/// Render any `blood://` internal route to Warm Blue HTML directly from Blood's `BrowserState`.
+pub fn render_internal_page(
+    route: blue_blood.url_util.InternalRoute,
+    s: blue_blood.shell.BrowserState,
+) -> str {
+    match route {
+        .NewTab => render_newtab(s)
+        .Memory => render_memory(s)
+        .Shields => render_shields(s)
+        .History => render_history(s)
+        .Bookmarks => render_bookmarks(s)
+        .Settings => render_settings(s)
+        .Shortcuts => render_shortcuts(s)
+        .About => render_about(s)
+        .Downloads => render_memory(s)
+        .Passwords => render_settings(s)
+        .Unknown => render_about(s)
+    }
+}

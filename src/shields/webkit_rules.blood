@@ -1,0 +1,61 @@
+namespace blue_blood.shields.webkit_rules
+
+priv fn escape_regex_json(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len() + 16)
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if b == '.' || b == '?' || b == '+' || b == '*' || b == '(' || b == ')' || b == '[' || b == ']' || b == '^' || b == '$' {
+            out.push_bytes("\\\\")
+            out.push_byte(b)
+        } else if b == '"' || b == '\\' {
+            out.push_bytes("\\\\")
+            out.push_byte(b)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Compile Blood's `ShieldsBlocker` EasyList rules into WebKit's native
+/// `WebKitUserContentFilterStore` JSON rule list so WebKit blocks trackers and
+/// ad networks natively inside its C++ network layer before opening sockets.
+pub fn compile_webkit_content_filter_json(blocker: blue_blood.shields.blocker.ShieldsBlocker) -> str {
+    let out = std.bytes.Bytes.with_capacity(8192)
+    out.push_bytes("[")
+    let count: u64 = 0
+
+    for dom in blocker.rule_domains {
+        let esc = escape_regex_json(dom)
+        if !esc.is_empty() {
+            if count > 0 {
+                out.push_bytes(",")
+            }
+            out.push_bytes("{\"trigger\":{\"url-filter\":\"^https?://([^/]+\\\\.)?")
+            out.push_bytes(esc)
+            out.push_bytes("([:/?]|$)\",\"load-type\":[\"third-party\"]},\"action\":{\"type\":\"block\"}}")
+            count += 1
+        }
+    }
+
+    for path in blocker.path_rules {
+        let esc = escape_regex_json(path)
+        if !esc.is_empty() {
+            if count > 0 {
+                out.push_bytes(",")
+            }
+            out.push_bytes("{\"trigger\":{\"url-filter\":\"^https?://[^/]+")
+            out.push_bytes(esc)
+            out.push_bytes("\",\"load-type\":[\"third-party\"]},\"action\":{\"type\":\"block\"}}")
+            count += 1
+        }
+    }
+
+    // Cosmetic ad-container hiding rule enforced natively inside WebKit's CSS engine.
+    if count > 0 {
+        out.push_bytes(",")
+    }
+    out.push_bytes("{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"css-display-none\",\"selector\":\".ad-banner, .sponsored-ad, [data-ad-slot], ins.adsbygoogle, #ad-container\"}}")
+    out.push_bytes("]")
+    out.to_str() ?? "[]"
+}

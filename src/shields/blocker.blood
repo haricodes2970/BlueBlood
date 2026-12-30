@@ -12,6 +12,8 @@ pub struct ShieldsBlocker {
     pub blocked_domains: trie.RadixSet
     pub allowed_domains: trie.RadixSet
     pub blocked_path_prefixes: trie.RadixSet
+    pub rule_domains: Vec<str>
+    pub path_rules: Vec<str>
     pub total_checked: u64
     pub total_blocked: u64
 }
@@ -34,6 +36,8 @@ pub fn ShieldsBlocker.empty() -> ShieldsBlocker {
         blocked_domains: trie.RadixSet.new()
         allowed_domains: trie.RadixSet.new()
         blocked_path_prefixes: trie.RadixSet.new()
+        rule_domains: []
+        path_rules: []
         total_checked: 0
         total_blocked: 0
     }
@@ -72,12 +76,20 @@ pub fn ShieldsBlocker.add_rule(mut b: ShieldsBlocker, raw_rule: str) -> bool {
         if !host.is_empty() {
             let bytes: [u8] = host
             b.domain_bloom.insert_bytes(bytes)
-            return b.blocked_domains.insert_str(host)
+            if b.blocked_domains.insert_str(host) {
+                b.rule_domains.push(host)
+                return true
+            }
+            return false
         }
         return false
     }
     if rule.starts_with("/") && rule.len() > 1 {
-        return b.blocked_path_prefixes.insert_str(rule)
+        if b.blocked_path_prefixes.insert_str(rule) {
+            b.path_rules.push(rule)
+            return true
+        }
+        return false
     }
     false
 }

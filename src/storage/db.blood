@@ -2,6 +2,14 @@ namespace blue_blood.storage.db
 
 pub const SCHEMA_VERSION: i64 = 1
 
+/// Resolve default XDG profile directory (`$HOME/.local/share/blue_blood`).
+pub fn default_profile_dir() -> str needs { std.sys.Env } {
+    match (try std.os.env("HOME")) {
+        .Ok(home) => "$home/.local/share/blue_blood"
+        .Err(_) => "/tmp/blue_blood_profile"
+    }
+}
+
 /// Resolve default XDG profile database path (`$HOME/.local/share/blue_blood/profile.db`).
 pub fn default_profile_db_path() -> str needs { std.sys.Env } {
     match (try std.os.env("HOME")) {

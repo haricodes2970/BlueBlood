@@ -29,4 +29,38 @@ Package {
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
         Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
     ]
+    ffi: Ffi {
+        symbols: ["bb_wk_*"]
+        linux: Link {
+            c_sources: ["c/blueblood_webkit.c"]
+            include_dirs: ["c/include"]
+            c_flags: [
+                "-I/usr/include/webkitgtk-4.1"
+                "-I/usr/include/gtk-3.0"
+                "-I/usr/include/pango-1.0"
+                "-I/usr/include/cairo"
+                "-I/usr/include/gdk-pixbuf-2.0"
+                "-I/usr/include/atk-1.0"
+                "-I/usr/include/harfbuzz"
+                "-I/usr/include/freetype2"
+                "-I/usr/include/libsoup-3.0"
+                "-I/usr/include/glib-2.0"
+                "-DWITH_GZFILEOP"
+                "-pthread"
+            ]
+            libs: [
+                "webkit2gtk-4.1"
+                "gtk-3"
+                "gdk-3"
+                "gdk_pixbuf-2.0"
+                "cairo"
+                "pango-1.0"
+                "gio-2.0"
+                "gobject-2.0"
+                "glib-2.0"
+                "javascriptcoregtk-4.1"
+            ]
+            ld_flags: ["-pthread"]
+        }
+    }
 }
