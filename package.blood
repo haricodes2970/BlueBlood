@@ -1,6 +1,6 @@
 Package {
     name: "blue_blood"
-    version: "0.4.0"
+    version: "0.5.0"
     entry: "blue_blood.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

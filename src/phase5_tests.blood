@@ -1,0 +1,99 @@
+namespace blue_blood.phase5_tests
+
+priv fn send_msg(mut s: blue_blood.shell.BrowserState, move msg: blue_blood.msg.Msg) {
+    let cmds = ui.Cmds.new<blue_blood.msg.Msg>()
+    blue_blood.shell.on(mut s, move msg, mut cmds)
+}
+
+test "end-to-end Phase 5: 5 containers + Split View + Side Panel + Reading List + 20-tab auto-discard under 1KB/tab" {
+    let s = blue_blood.shell.BrowserState.new()
+
+    // 1. Open tabs across all 5 Multi-Account Containers (Personal, Work, Banking, Shopping, Private).
+    send_msg(mut s, .QuickNavigate { raw: "https://blood-lang.org/personal" })
+    send_msg(mut s, .NewTabInContainer { container: .Work })
+    send_msg(mut s, .QuickNavigate { raw: "https://work.example/sprint" })
+    send_msg(mut s, .NewTabInContainer { container: .Banking })
+    send_msg(mut s, .QuickNavigate { raw: "https://bank.example/vault" })
+    send_msg(mut s, .NewTabInContainer { container: .Shopping })
+    send_msg(mut s, .QuickNavigate { raw: "https://shop.example/cart" })
+    send_msg(mut s, .NewTabInContainer { container: .Private })
+    send_msg(mut s, .QuickNavigate { raw: "https://private.example/secret" })
+    assert s.tabs.tabs.len() == 5
+
+    // 2. Populate HTML DOM/CSS/Layout on Tab 0 and Tab 1, toggle Split View & Side Panel, save Reading List.
+    let html_bytes: [u8] = """
+<html><head><title>Split Doc</title><style>.box { padding: 10px; background: #1e293b; }</style></head>
+<body><article class="box"><h1>Zero-GC Split View</h1><p>Dual-pane browsing in pure Blood.</p></article></body></html>
+"""
+    send_msg(mut s, .NetFetchCompleted {
+        tab_id: s.tabs.tabs[0].id
+        final_url: "https://blood-lang.org/personal"
+        status: 200
+        content_type: "text/html"
+        encoding_used: "br"
+        title_hint: .None
+        raw_bytes: html_bytes.to_vec()
+    })
+    send_msg(mut s, .NetFetchCompleted {
+        tab_id: s.tabs.tabs[1].id
+        final_url: "https://work.example/sprint"
+        status: 200
+        content_type: "text/html"
+        encoding_used: "zstd"
+        title_hint: .None
+        raw_bytes: html_bytes.to_vec()
+    })
+
+    send_msg(mut s, .SwitchTab { index: 0 })
+    send_msg(mut s, .ToggleReadingListActive)
+    assert s.side_panel.reading_list.len() == 1
+
+    send_msg(mut s, .ToggleSplitView)
+    assert s.split_view.enabled
+    assert s.split_view.resolve_secondary_index(s.tabs) is .Some(_)
+
+    send_msg(mut s, .ToggleSidePanel)
+    send_msg(mut s, .SelectSidePanelTab { tab: .Shields })
+    assert s.side_panel.open
+
+    // 3. Render headless 1280x820 scene with Split View + Side Panel + color-coded container dots.
+    let scene = ui.Scene.open<blue_blood.msg.Msg>(1024, 1280.0, 820.0)
+    defer scene.close()
+    let fake = ui.FakeShell {}
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+    assert fake.presented > 0
+    assert fake.quads > 15
+    assert fake.hits > 10
+
+    // 4. Open 15 more tabs (20 total) and run automatic Clock idle sweep -> every slept tab < 1 KB!
+    for i in 0..15 {
+        send_msg(mut s, .NewTab)
+        send_msg(mut s, .QuickNavigate { raw: "https://docs.example/page/$i" })
+        let cur_id = s.tabs.tabs[s.tabs.active_index].id
+        send_msg(mut s, .NetFetchCompleted {
+            tab_id: cur_id
+            final_url: "https://docs.example/page/$i"
+            status: 200
+            content_type: "text/html"
+            encoding_used: "zstd"
+            title_hint: .None
+            raw_bytes: html_bytes.to_vec()
+        })
+    }
+    assert s.tabs.tabs.len() == 20
+    for i in 0..20 {
+        s.tabs.tabs[i].last_active_ns = 1_000_000_000
+    }
+    s.discarder.preset = .OneMin
+    let rep = s.discarder.sweep_at(mut s.tabs, 120_000_000_000)
+    assert rep.slept_count == 19
+    assert rep.reclaimed_bytes > 10_000
+
+    for i in 0..19 {
+        assert s.tabs.tabs[i].status == .Discarded
+        assert s.tabs.tabs[i].estimated_bytes() < 1024
+    }
+    let cb = blue_blood.containers.summarize_container_bytes(s.tabs)
+    assert cb.personal > 0 && cb.work > 0 && cb.banking > 0 && cb.shopping > 0 && cb.private_mem > 0
+}
