@@ -1,0 +1,38 @@
+namespace blue_blood.paint.media_cache_tests
+
+test "decodes real PNG via pkg/image and isolates Personal, Work, and Private containers" {
+    let raw_img = image.Image {
+        w: 2
+        h: 2
+        pixels: [
+            255, 0, 0, 255,   0, 255, 0, 255,
+            0, 0, 255, 255,   255, 255, 255, 255,
+        ]
+    }
+    let png_bytes = image.png_encode(raw_img)?
+
+    let mc = blue_blood.paint.media_cache.MediaCache.new()
+    let res = mc.decode_and_store_image(.Personal, "https://blood-lang.org/card.png", png_bytes.view_of())
+    assert res == .Some((2, 2, 16))
+    assert mc.entry_count() == 1
+    assert mc.lookup(.Personal, "https://blood-lang.org/card.png") is .Some(_)
+    assert mc.lookup(.Work, "https://blood-lang.org/card.png") is .None
+
+    let priv_res = mc.decode_and_store_image(.Private, "https://blood-lang.org/secret.png", png_bytes.view_of())
+    assert priv_res == .Some((2, 2, 16))
+    assert mc.lookup(.Private, "https://blood-lang.org/secret.png") is .None
+    assert mc.entry_count() == 1
+}
+
+test "rasterizes real SVG via pkg/svg and enforces strict TinyLFU byte cap" {
+    let svg_src: [u8] = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect width='16' height='16' fill='#ef4444'/></svg>"
+    let small = blue_blood.paint.media_cache.MediaCache.with_budget(16, 2500)
+
+    for i in 0..6 {
+        let u = "https://blood-lang.org/icon_$i.svg"
+        let out = small.decode_and_store_svg(.Personal, u, svg_src, 16, 16)
+        assert out == .Some((16, 16, 1024))
+        assert small.used_bytes() <= 2500
+    }
+    assert small.stats().evicted_capacity > 0
+}

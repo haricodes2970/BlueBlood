@@ -6,6 +6,7 @@ pub struct BrowserState {
     pub https_upgrader: blue_blood.shields.https_upgrade.HttpsUpgrader
     pub blocker: blue_blood.shields.blocker.ShieldsBlocker
     pub http_cache: blue_blood.net.cache.HttpResponseCache
+    pub media_cache: blue_blood.paint.media_cache.MediaCache
     pub find: blue_blood.find.FindState
     pub pending_fetches: u64
     pub omnibox_text: str
@@ -36,6 +37,7 @@ pub fn BrowserState.new() -> BrowserState {
         https_upgrader: blue_blood.shields.https_upgrade.HttpsUpgrader.new()
         blocker: blue_blood.shields.blocker.ShieldsBlocker.with_defaults()
         http_cache: blue_blood.net.cache.HttpResponseCache.new()
+        media_cache: blue_blood.paint.media_cache.MediaCache.new()
         find: blue_blood.find.FindState.new()
         pending_fetches: 0
         omnibox_text: active_url
@@ -244,10 +246,25 @@ priv fn apply_fetch_success(
             if title_hint is .Some(extracted_title) {
                 s.tabs.tabs[i].title = extracted_title.clone()
             }
+            let mut_note_extra: str = ""
+            if kind is .Image {
+                if s.media_cache.decode_and_store_image(container, final_url, raw_bytes.view_of()) is .Some((iw, ih, ib)) {
+                    let _ = s.media_cache.lookup(container, final_url)
+                    mut_note_extra = " | Decoded ${iw}x${ih} RGBA ($ib B) into 48 MiB MediaCache"
+                }
+            } else if kind is .XmlOrSvg {
+                if s.media_cache.decode_and_store_svg(container, final_url, raw_bytes.view_of(), 128, 128) is .Some((sw, sh, sb)) {
+                    mut_note_extra = " | Rasterized ${sw}x${sh} SVG ($sb B) into 48 MiB MediaCache"
+                }
+            }
             s.tabs.tabs[i].dom.clear()
             s.tabs.tabs[i].styles.clear()
             s.tabs.tabs[i].layout.clear()
             s.tabs.tabs[i].doc_view = blue_blood.reader.speedreader.ExtractedDocument.empty()
+            s.tabs.tabs[i].page_buffer = "[HTTP $status | ${kind.label()} | Encoding: $encoding_used | $raw_len B$mut_note_extra]\n$preview_text"
+            sync_omnibox_from_active(mut s)
+            s.status_note = "HTTP $status ($raw_len B, $encoding_used): $final_url"
+            return
         }
         s.tabs.tabs[i].page_buffer = "[HTTP $status | ${kind.label()} | Encoding: $encoding_used | $raw_len B]\n$preview_text"
     }
@@ -394,6 +411,10 @@ pub fn on_with_net(
         .PurgeHttpCache => {
             s.http_cache.clear()
             s.status_note = "Purged bounded 32 MiB HTTP response cache"
+        }
+        .PurgeMediaCache => {
+            s.media_cache.clear()
+            s.status_note = "Purged bounded 48 MiB Image/SVG media cache"
         }
         .PollNetwork => {
             let ready: Vec<blue_blood.net.client.FetchOutcome> = []
@@ -938,6 +959,7 @@ pub fn draw(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
                     s.https_upgrader,
                     s.blocker,
                     s.http_cache,
+                    s.media_cache,
                     s.find,
                     s.bookmarks.view_of(),
                     s.search_engine,

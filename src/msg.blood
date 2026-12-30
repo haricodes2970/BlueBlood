@@ -25,6 +25,7 @@ pub enum Msg {
     DiscardTab { index: u64 }
     DiscardAllBackground
     PurgeHttpCache
+    PurgeMediaCache
     PollNetwork
     NetFetchCompleted {
         tab_id: u64

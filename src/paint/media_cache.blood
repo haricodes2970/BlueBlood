@@ -1,0 +1,198 @@
+namespace blue_blood.paint.media_cache
+
+/// Hard 48 MiB decoded RGBA pixel surface ceiling (Blue Blood `memory-budget.md`).
+pub const DEFAULT_MEDIA_CACHE_MAX_BYTES: u64 = 50_331_648
+pub const DEFAULT_MEDIA_CACHE_MAX_ENTRIES: u64 = 256
+pub const MAX_DECODE_DIM: u32 = 1024
+pub const MAX_SVG_DIM: u64 = 512
+
+/// Source format of a cached RGBA8 pixel surface.
+@derive(Copy, Eq, Show)
+pub enum SurfaceKind {
+    RasterImage
+    SvgVector
+}
+
+/// Decoded RGBA8 pixel buffer ready for GPU upload or canvas blitting.
+@derive(Eq)
+pub struct DecodedSurface {
+    pub width: u32
+    pub height: u32
+    pub kind: SurfaceKind
+    pub rgba_pixels: Vec<u8>
+}
+
+/// Container-isolated, byte-weighted `48 MiB` Window-TinyLFU media surface cache.
+pub struct MediaCache {
+    pub inner: cache.Cache<str, DecodedSurface>
+    pub max_bytes_cap: u64
+    pub decode_failures: u64
+}
+
+pub fn DecodedSurface.byte_weight(s: DecodedSurface) -> u64 {
+    let w = 64 + s.rgba_pixels.len()
+    if w == 0 { 1 } else { w }
+}
+
+priv fn make_inner_media_cache(max_entries: u64, max_bytes: u64) -> cache.Cache<str, DecodedSurface> {
+    let safe_entries = if max_entries == 0 { 16 } else { max_entries }
+    let safe_bytes = if max_bytes == 0 { 4096 } else { max_bytes }
+    let cfg = cache.Config {
+        max_entries: safe_entries
+        max_weight: safe_bytes
+        ttl_ns: 0
+        tti_ns: 0
+        policy: .TinyLfu
+    }
+    match (try cache.Cache.new<str, DecodedSurface>(cfg)) {
+        .Ok(c) => c
+        .Err(_) => {
+            assert false
+            while true {}
+        }
+    }
+}
+
+pub fn MediaCache.with_budget(max_entries: u64, max_bytes: u64) -> MediaCache {
+    MediaCache {
+        inner: make_inner_media_cache(max_entries, max_bytes)
+        max_bytes_cap: max_bytes
+        decode_failures: 0
+    }
+}
+
+pub fn MediaCache.new() -> MediaCache {
+    MediaCache.with_budget(DEFAULT_MEDIA_CACHE_MAX_ENTRIES, DEFAULT_MEDIA_CACHE_MAX_BYTES)
+}
+
+priv fn partition_key(container: blue_blood.tabs.ContainerKind, url: str) -> str {
+    let prefix = match container {
+        .Personal => "P|"
+        .Work => "W|"
+        .Private => "X|"
+    }
+    "$prefix$url"
+}
+
+priv fn scaled_dims(w: u32, h: u32) -> (u32, u32) {
+    if w <= MAX_DECODE_DIM && h <= MAX_DECODE_DIM {
+        return (w, h)
+    }
+    if w >= h {
+        let new_h = ((h.to_u64() * MAX_DECODE_DIM.to_u64()) / w.to_u64()).to_u32()
+        (MAX_DECODE_DIM, if new_h == 0 { 1 } else { new_h })
+    } else {
+        let new_w = ((w.to_u64() * MAX_DECODE_DIM.to_u64()) / h.to_u64()).to_u32()
+        (if new_w == 0 { 1 } else { new_w }, MAX_DECODE_DIM)
+    }
+}
+
+/// Decode a raster image (PNG/JPEG/WebP/GIF/BMP) via `pkg/image`, downscale if oversized,
+/// and store into `container`'s bounded TinyLFU partition. Returns `(w, h, rgba_bytes)`.
+pub fn MediaCache.decode_and_store_image(
+    mut mc: MediaCache,
+    container: blue_blood.tabs.ContainerKind,
+    url: str,
+    bytes: [u8],
+) -> Option<(u32, u32, u64)> {
+    let caps = image.Caps {
+        max_pixels: 4_194_304
+        max_chunks: 4096
+    }
+    let decoded = match (try image.decode(bytes, caps)) {
+        .Ok(img) => img
+        .Err(_) => {
+            mc.decode_failures += 1
+            return .None
+        }
+    }
+
+    let final_img = if decoded.w > MAX_DECODE_DIM || decoded.h > MAX_DECODE_DIM {
+        let (nw, nh) = scaled_dims(decoded.w, decoded.h)
+        match (try image.resize(decoded, nw, nh)) {
+            .Ok(resized) => resized
+            .Err(_) => move decoded
+        }
+    } else {
+        move decoded
+    }
+
+    let w = final_img.w
+    let h = final_img.h
+    let pix_len = final_img.pixels.len()
+    let surf = DecodedSurface {
+        width: w
+        height: h
+        kind: .RasterImage
+        rgba_pixels: final_img.pixels
+    }
+    if !(container is .Private) {
+        let weight = surf.byte_weight()
+        let key = partition_key(container, url)
+        let _ = mc.inner.put_weighted(move key, move surf, weight)
+    }
+    .Some((w, h, pix_len))
+}
+
+/// Rasterize an SVG document via `pkg/svg` into a bounded RGBA8 surface and cache per container.
+pub fn MediaCache.decode_and_store_svg(
+    mut mc: MediaCache,
+    container: blue_blood.tabs.ContainerKind,
+    url: str,
+    bytes: [u8],
+    target_w: u64,
+    target_h: u64,
+) -> Option<(u32, u32, u64)> {
+    let rw = if target_w == 0 { 64 } else if target_w > MAX_SVG_DIM { MAX_SVG_DIM } else { target_w }
+    let rh = if target_h == 0 { 64 } else if target_h > MAX_SVG_DIM { MAX_SVG_DIM } else { target_h }
+    let rendered = match (try svg.render(bytes, rw, rh)) {
+        .Ok(s) => s
+        .Err(_) => {
+            mc.decode_failures += 1
+            return .None
+        }
+    }
+    let w = rendered.width.to_u32()
+    let h = rendered.height.to_u32()
+    let pix_len = rendered.pixels.len()
+    let surf = DecodedSurface {
+        width: w
+        height: h
+        kind: .SvgVector
+        rgba_pixels: rendered.pixels
+    }
+    if !(container is .Private) {
+        let weight = surf.byte_weight()
+        let key = partition_key(container, url)
+        let _ = mc.inner.put_weighted(move key, move surf, weight)
+    }
+    .Some((w, h, pix_len))
+}
+
+pub fn MediaCache.lookup(
+    mut mc: MediaCache,
+    container: blue_blood.tabs.ContainerKind,
+    url: str,
+) -> Option<DecodedSurface> {
+    if container is .Private {
+        return .None
+    }
+    let key = partition_key(container, url)
+    mc.inner.get(key)
+}
+
+pub fn MediaCache.clear(mut mc: MediaCache) {
+    mc.inner.clear()
+}
+
+pub fn MediaCache.used_bytes(mc: MediaCache) -> u64 {
+    mc.inner.weight()
+}
+
+pub fn MediaCache.entry_count(mc: MediaCache) -> u64 {
+    mc.inner.len()
+}
+
+pub fn MediaCache.stats(mc: MediaCache) -> cache.Stats {
+    mc.inner.stats()
+}

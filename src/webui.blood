@@ -103,6 +103,7 @@ priv fn draw_newtab(
 priv fn draw_memory_page(
     tabs: blue_blood.tabs.TabManager,
     http_cache: blue_blood.net.cache.HttpResponseCache,
+    media_cache: blue_blood.paint.media_cache.MediaCache,
     blocker: blue_blood.shields.blocker.ShieldsBlocker,
     theme: ui.tokens.Theme,
     mut v: ui.View<blue_blood.msg.Msg>,
@@ -110,22 +111,25 @@ priv fn draw_memory_page(
     let counts = tabs.counts()
     let total_bytes = tabs.estimated_total_bytes()
     let c_stats = http_cache.stats()
+    let m_stats = media_cache.stats()
     let cache_used = http_cache.used_bytes()
+    let media_used = media_cache.used_bytes()
     ui.kit.card_titled(
         mut v,
         "mem_header",
         "blood://memory - Live Anti-Bloat Tab & Cache Profiler",
-        "Tab State: $total_bytes B | HTTP TinyLFU Cache: $cache_used / ${http_cache.max_bytes_cap} B (Hits ${c_stats.hits}, Misses ${c_stats.misses}) | Shields Bloom: ${blocker.bloom_memory_bytes()} B",
+        "Tab State: $total_bytes B | HTTP Cache: $cache_used / ${http_cache.max_bytes_cap} B (H:${c_stats.hits}/M:${c_stats.misses}) | Media Cache: $media_used / ${media_cache.max_bytes_cap} B (H:${m_stats.hits}/M:${m_stats.misses}) | Bloom: ${blocker.bloom_memory_bytes()} B",
         .Elevated,
         theme,
     ) { mut v =>
         v.col("mem_summary", ui.Box { gap: 10.0 }) { mut v =>
             v.row("mem_actions", ui.Box { gap: 10.0, align: .Center }) { mut v =>
                 ui.kit.badge(mut v, "m_tot", "Tab State: $total_bytes B", .Accent, theme)
-                ui.kit.badge(mut v, "m_cache", "HTTP Cache: ${http_cache.entry_count()} entries ($cache_used B)", .Link, theme)
+                ui.kit.badge(mut v, "m_cache", "HTTP: ${http_cache.entry_count()} ($cache_used B)", .Link, theme)
+                ui.kit.badge(mut v, "m_media", "Media: ${media_cache.entry_count()} ($media_used B)", .Link, theme)
                 ui.kit.badge(mut v, "m_act", "Active: ${counts.active}", .Ok, theme)
-                ui.kit.badge(mut v, "m_bg", "Background: ${counts.background}", .Warn, theme)
-                ui.kit.badge(mut v, "m_dis", "Discarded: ${counts.discarded}", .Neutral, theme)
+                ui.kit.badge(mut v, "m_bg", "Bg: ${counts.background}", .Warn, theme)
+                ui.kit.badge(mut v, "m_dis", "Slept: ${counts.discarded}", .Neutral, theme)
                 ui.kit.button(
                     mut v,
                     "sleep_all_btn",
@@ -137,10 +141,18 @@ priv fn draw_memory_page(
                 ui.kit.button(
                     mut v,
                     "purge_cache_btn",
-                    "Purge HTTP Cache",
+                    "Purge HTTP",
                     ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
                     theme,
                     .PurgeHttpCache,
+                )
+                ui.kit.button(
+                    mut v,
+                    "purge_media_btn",
+                    "Purge Media",
+                    ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
+                    theme,
+                    .PurgeMediaCache,
                 )
             }
             for i in 0..tabs.tabs.len() {
@@ -608,6 +620,7 @@ pub fn draw_viewport(
     https_up: blue_blood.shields.https_upgrade.HttpsUpgrader,
     blocker: blue_blood.shields.blocker.ShieldsBlocker,
     http_cache: blue_blood.net.cache.HttpResponseCache,
+    media_cache: blue_blood.paint.media_cache.MediaCache,
     find_state: blue_blood.find.FindState,
     bookmarks: [blue_blood.msg.BookmarkItem],
     engine: blue_blood.url_util.SearchEngine,
@@ -622,7 +635,7 @@ pub fn draw_viewport(
         .Internal { route } => {
             match route {
                 .NewTab => draw_newtab(tabs, engine, theme, mut v)
-                .Memory => draw_memory_page(tabs, http_cache, blocker, theme, mut v)
+                .Memory => draw_memory_page(tabs, http_cache, media_cache, blocker, theme, mut v)
                 .Shields => draw_shields_page(tabs.tabs[idx], https_up, blocker, theme, mut v)
                 .History => draw_history_page(tabs.tabs[idx], tabs.closed_tabs.len(), theme, mut v)
                 .Bookmarks => draw_bookmarks_page(bookmarks, theme, mut v)
