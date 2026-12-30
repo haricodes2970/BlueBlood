@@ -243,6 +243,8 @@ priv fn maybe_dispatch_live_fetch(
     }
     if s.tabs.tabs[idx].kind is .Internal { .. } {
         s.tabs.tabs[idx].loading = false
+        s.tabs.tabs[idx].loading_progress = 0.0
+        s.tabs.tabs[idx].loading_stage = ""
         return
     }
     let container = s.tabs.tabs[idx].container
@@ -250,12 +252,16 @@ priv fn maybe_dispatch_live_fetch(
     if !bypass_cache {
         if s.http_cache.lookup(container, target_url) is .Some(hit) {
             s.tabs.tabs[idx].loading = false
+            s.tabs.tabs[idx].loading_progress = 1.0
+            s.tabs.tabs[idx].loading_stage = ""
             if hit.kind is .Html {
                 let cached_bytes: [u8] = hit.body_text
                 let parsed_dom = blue_blood.dom.html_parser.parse_html(cached_bytes, hit.final_url)
                 if !parsed_dom.title.is_empty() {
                     s.tabs.tabs[idx].title = parsed_dom.title.clone()
                 }
+                let src_lim = if hit.body_text.len() > 65_536 { 65_536 } else { hit.body_text.len() }
+                s.tabs.tabs[idx].raw_html = hit.body_text[0..src_lim].clone()
                 let sheet = blue_blood.css.parser.parse_dom_stylesheets(parsed_dom)
                 let resolved_st = blue_blood.css.cascade.resolve_styles(
                     parsed_dom,
@@ -290,7 +296,9 @@ priv fn maybe_dispatch_live_fetch(
     }
     if blue_blood.net.client.NetBus.enqueue(move job) {
         s.tabs.tabs[idx].loading = true
-        s.tabs.tabs[idx].page_buffer = "Fetching $target_url over non-blocking Blood http.Client (TLS 1.3 | br/zstd/gzip | Sec-GPC: 1)..."
+        s.tabs.tabs[idx].loading_progress = 0.18
+        s.tabs.tabs[idx].loading_stage = "Connecting over TLS 1.3..."
+        s.tabs.tabs[idx].page_buffer = "Loading $target_url..."
         s.pending_fetches += 1
         cmds.after(std.time.millis(30), .PollNetwork)
     }
@@ -350,8 +358,14 @@ priv fn apply_fetch_success(
         }
         s.http_cache.store(container, final_url, move entry)
         s.tabs.tabs[i].loading = false
+        s.tabs.tabs[i].loading_progress = 1.0
+        s.tabs.tabs[i].loading_stage = ""
         s.tabs.tabs[i].url = final_url.clone()
         if kind is .Html {
+            let src_cap = if raw_len > 65_536 { 65_536 } else { raw_len }
+            let sb = std.bytes.Bytes.with_capacity(src_cap)
+            sb.push_bytes(raw_bytes.view_of()[0..src_cap])
+            s.tabs.tabs[i].raw_html = sb.to_str() ?? ""
             let parsed_dom = blue_blood.dom.html_parser.parse_html(raw_bytes.view_of(), final_url)
             if !parsed_dom.title.is_empty() {
                 s.tabs.tabs[i].title = parsed_dom.title.clone()
@@ -418,10 +432,29 @@ priv fn apply_fetch_failure(mut s: BrowserState, tab_id: u64, url: str, reason: 
     for i in 0..s.tabs.tabs.len() {
         if s.tabs.tabs[i].id == tab_id {
             s.tabs.tabs[i].loading = false
+            s.tabs.tabs[i].loading_progress = 0.0
+            s.tabs.tabs[i].loading_stage = ""
             s.tabs.tabs[i].page_buffer = "[Network Error for $url]\n$reason"
         }
     }
     s.status_note = "Fetch failed: $reason"
+}
+
+priv fn advance_loading_transitions(mut s: BrowserState) {
+    for i in 0..s.tabs.tabs.len() {
+        if s.tabs.tabs[i].loading {
+            let p = s.tabs.tabs[i].loading_progress
+            let next_p = p + ((0.92 - p) * 0.14)
+            s.tabs.tabs[i].loading_progress = next_p
+            s.tabs.tabs[i].loading_stage = if next_p < 0.42 {
+                "TLS 1.3 handshake & Shields check..."
+            } else if next_p < 0.72 {
+                "Streaming & decompressing page..."
+            } else {
+                "Parsing Arena DOM & CSS layout..."
+            }
+        }
+    }
 }
 
 priv fn sync_omnibox_from_active(mut s: BrowserState) needs { std.sys.Clock } {
@@ -575,6 +608,7 @@ pub fn on_with_net(
             s.status_note = "Purged bounded 48 MiB Image/SVG media cache"
         }
         .PollNetwork => {
+            advance_loading_transitions(mut s)
             let ready: Vec<blue_blood.net.client.FetchOutcome> = []
             let count = blue_blood.net.client.NetBus.drain_ready(mut ready)
             for ev in move ready {
@@ -1113,6 +1147,25 @@ priv fn draw_toolbar(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
     }
 }
 
+priv fn draw_loading_progress_bar(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
+    let idx = s.tabs.active_index
+    if idx >= s.tabs.tabs.len() || !s.tabs.tabs[idx].loading {
+        return
+    }
+    let raw_p = s.tabs.tabs[idx].loading_progress
+    let clamped = if raw_p < 0.08 { 0.08 } else if raw_p > 1.0 { 1.0 } else { raw_p }
+    let fill_pt = clamped * 1280.0
+    let track_style = v.style(ui.Style {
+        bg: .Some(if s.dark_mode { ui.Color.srgb(24, 30, 44, 1.0) } else { ui.Color.srgb(222, 228, 238, 1.0) })
+    })
+    let fill_style = v.style(ui.Style {
+        bg: .Some(blue_blood.containers.accent_color(s.tabs.tabs[idx].container))
+    })
+    v.row("top_load_track", ui.Box { style: track_style, w: .Fill, h: .Fixed { pt: 3.0 } }) { mut v =>
+        v.rect("top_load_fill", ui.Box { style: fill_style, w: .Fixed { pt: fill_pt }, h: .Fixed { pt: 3.0 } })
+    }
+}
+
 priv fn draw_bookmark_bar(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
     if !s.show_bookmark_bar {
         return
@@ -1385,6 +1438,7 @@ pub fn draw(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
         }
 
         draw_toolbar(s, mut v)
+        draw_loading_progress_bar(s, mut v)
         draw_bookmark_bar(s, mut v)
         draw_find_bar(s, mut v)
 

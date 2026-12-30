@@ -589,6 +589,43 @@ priv fn draw_external_viewport(
         bg: .Some(if dark { ui.Color.srgb(46, 54, 70, 1.0) } else { ui.Color.srgb(206, 214, 226, 1.0) })
     })
 
+    if active_tab.loading {
+        let p = if active_tab.loading_progress < 0.1 { 0.1 } else if active_tab.loading_progress > 0.98 { 0.98 } else { active_tab.loading_progress }
+        let pct = (p * 100.0 + 0.5).to_u64()
+        let stage = if active_tab.loading_stage.is_empty() { "Connecting..." } else { active_tab.loading_stage }
+        let track_st = v.style(ui.Style {
+            radius: 4.0
+            bg: .Some(if dark { ui.Color.srgb(28, 35, 50, 1.0) } else { ui.Color.srgb(225, 232, 242, 1.0) })
+        })
+        let bar_st = v.style(ui.Style {
+            radius: 4.0
+            bg: .Some(blue_blood.containers.accent_color(active_tab.container))
+        })
+        let skel_st = v.style(ui.Style {
+            radius: 6.0
+            bg: .Some(if dark { ui.Color.srgb(26, 32, 46, 1.0) } else { ui.Color.srgb(232, 237, 246, 1.0) })
+        })
+        ui.kit.card_titled(
+            mut v,
+            "loading_transition_card",
+            "Loading $host...",
+            "$stage ($pct%) | $proto_label",
+            .Elevated,
+            theme,
+        ) { mut v =>
+            v.col("loading_body", ui.Box { gap: 14.0 }) { mut v =>
+                v.row("load_bar_track", ui.Box { style: track_st, w: .Fixed { pt: 520.0 }, h: .Fixed { pt: 6.0 } }) { mut v =>
+                    v.rect("load_bar_fill", ui.Box { style: bar_st, w: .Fixed { pt: 520.0 * p }, h: .Fixed { pt: 6.0 } })
+                }
+                v.rect("skel_title", ui.Box { style: skel_st, w: .Fixed { pt: 360.0 }, h: .Fixed { pt: 22.0 } })
+                v.rect("skel_line_1", ui.Box { style: skel_st, w: .Fixed { pt: 640.0 }, h: .Fixed { pt: 12.0 } })
+                v.rect("skel_line_2", ui.Box { style: skel_st, w: .Fixed { pt: 580.0 }, h: .Fixed { pt: 12.0 } })
+                v.rect("skel_line_3", ui.Box { style: skel_st, w: .Fixed { pt: 460.0 }, h: .Fixed { pt: 12.0 } })
+            }
+        }
+        return
+    }
+
     ui.kit.card_titled(
         mut v,
         "ext_viewport",
