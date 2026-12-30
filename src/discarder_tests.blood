@@ -11,7 +11,7 @@ test "IdleDiscarder sleeps 19 idle background tabs to under 1 KB each while spar
 
     for i in 0..20 {
         let url = "https://example.org/tab/$i"
-        let res = blue_blood.url_util.resolve_omnibox(url, .BraveSearch)
+        let res = blue_blood.url_util.resolve_omnibox(url, .DuckDuckGo)
         if i == 0 {
             mgr.navigate_active(move res)
         } else {
@@ -59,8 +59,8 @@ test "IdleDiscarder sleeps 19 idle background tabs to under 1 KB each while spar
 
 test "IdleDiscarder Off preset sleeps zero tabs" {
     let mgr = blue_blood.tabs.TabManager.new()
-    let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("https://blood-lang.org", .BraveSearch), .Work)
-    let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("https://example.org", .BraveSearch), .Personal)
+    let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("https://blood-lang.org", .DuckDuckGo), .Work)
+    let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("https://example.org", .DuckDuckGo), .Personal)
     mgr.tabs[1].last_active_ns = 1
     let disc = blue_blood.discarder.IdleDiscarder.new()
     disc.preset = .Off

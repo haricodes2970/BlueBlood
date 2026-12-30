@@ -48,7 +48,7 @@ test "shell reducer drives omnibox, tabs, bookmarks, containers, shields, and qu
     assert s.tabs.tabs.len() == 3
 
     let _ = apply_msg(mut s, .CycleSearchEngine)
-    assert s.search_engine == .DuckDuckGo
+    assert s.search_engine == .Google
     let _ = apply_msg(mut s, .ToggleStripLayout)
     assert s.tabs.layout == .Vertical
     let _ = apply_msg(mut s, .ToggleShieldsActive)

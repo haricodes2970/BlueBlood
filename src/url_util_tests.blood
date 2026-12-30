@@ -1,62 +1,62 @@
 namespace blue_blood.url_util_tests
 
 test "empty or whitespace opens blood://newtab" {
-    let r1 = blue_blood.url_util.resolve_omnibox("", .BraveSearch)
+    let r1 = blue_blood.url_util.resolve_omnibox("", .DuckDuckGo)
     assert r1.url == "blood://newtab"
     assert r1.kind == .Internal { route: .NewTab }
 
-    let r2 = blue_blood.url_util.resolve_omnibox("   \t  ", .BraveSearch)
+    let r2 = blue_blood.url_util.resolve_omnibox("   \t  ", .DuckDuckGo)
     assert r2.url == "blood://newtab"
     assert r2.display_title == "New Tab"
 }
 
-test "internal blood and legacy brave schemes map cleanly" {
-    let mem = blue_blood.url_util.resolve_omnibox("blood://memory", .BraveSearch)
+test "internal blood and legacy compatibility schemes map cleanly" {
+    let mem = blue_blood.url_util.resolve_omnibox("blood://memory", .DuckDuckGo)
     assert mem.url == "blood://memory"
     assert mem.kind == .Internal { route: .Memory }
     assert mem.display_title == "Memory Profiler"
 
-    let shields = blue_blood.url_util.resolve_omnibox("brave://adblock", .BraveSearch)
+    let shields = blue_blood.url_util.resolve_omnibox("brave://adblock", .DuckDuckGo)
     assert shields.url == "blood://shields"
     assert shields.kind == .Internal { route: .Shields }
 
-    let hist = blue_blood.url_util.resolve_omnibox("chrome://history", .BraveSearch)
+    let hist = blue_blood.url_util.resolve_omnibox("chrome://history", .DuckDuckGo)
     assert hist.url == "blood://history"
     assert hist.kind == .Internal { route: .History }
 }
 
 test "bare domains upgrade to https while localhost stays http" {
-    let gh = blue_blood.url_util.resolve_omnibox("github.com/haricodes2970/BlueBlood", .BraveSearch)
+    let gh = blue_blood.url_util.resolve_omnibox("github.com/haricodes2970/BlueBlood", .DuckDuckGo)
     assert gh.url == "https://github.com/haricodes2970/BlueBlood"
     assert gh.kind == .HttpUrl { secure: true }
     assert gh.display_title == "github.com"
 
-    let bl = blue_blood.url_util.resolve_omnibox("blood-lang.org:443/docs", .BraveSearch)
+    let bl = blue_blood.url_util.resolve_omnibox("blood-lang.org:443/docs", .DuckDuckGo)
     assert bl.url == "https://blood-lang.org:443/docs"
     assert bl.kind == .HttpUrl { secure: true }
 
-    let dev = blue_blood.url_util.resolve_omnibox("localhost:8787/api", .BraveSearch)
+    let dev = blue_blood.url_util.resolve_omnibox("localhost:8787/api", .DuckDuckGo)
     assert dev.url == "http://localhost:8787/api"
     assert dev.kind == .HttpUrl { secure: false }
     assert dev.display_title == "localhost:8787"
 }
 
 test "natural language and non-domains route to active search engine with encoding" {
-    let q = blue_blood.url_util.resolve_omnibox("blood lang memory safety & effects", .BraveSearch)
+    let q = blue_blood.url_util.resolve_omnibox("blood lang memory safety & effects", .DuckDuckGo)
     assert q.kind == .SearchQuery
-    assert q.url == "https://search.brave.com/search?q=blood+lang+memory+safety+%26+effects"
-    assert q.display_title == "blood lang memory safety & effects - Brave Search"
+    assert q.url == "https://duckduckgo.com/?q=blood+lang+memory+safety+%26+effects"
+    assert q.display_title == "blood lang memory safety & effects - DuckDuckGo"
 
-    let ddg = blue_blood.url_util.resolve_omnibox("rust vs blood", .DuckDuckGo)
-    assert ddg.url == "https://duckduckgo.com/?q=rust+vs+blood"
+    let wiki = blue_blood.url_util.resolve_omnibox("rust vs blood", .Wikipedia)
+    assert wiki.url == "https://en.wikipedia.org/w/index.php?search=rust+vs+blood"
 }
 
 test "search engine cycling covers all engines" {
-    let e0 = blue_blood.url_util.SearchEngine.BraveSearch
+    let e0 = blue_blood.url_util.SearchEngine.DuckDuckGo
     let e1 = e0.next()
     let e2 = e1.next()
     let e3 = e2.next()
-    assert e1 == .DuckDuckGo
-    assert e2 == .Google
-    assert e3 == .BraveSearch
+    assert e1 == .Google
+    assert e2 == .Wikipedia
+    assert e3 == .DuckDuckGo
 }

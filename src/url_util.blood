@@ -1,11 +1,11 @@
 namespace blue_blood.url_util
 
-/// Search engines supported by the Blue Blood Omnibox.
+/// Search engines supported by the BlueBlood Omnibox.
 @derive(Copy, Eq, Show)
 pub enum SearchEngine {
-    BraveSearch
     DuckDuckGo
     Google
+    Wikipedia
 }
 
 /// Built-in zero-JS native `blood://` internal browser pages.
@@ -44,27 +44,27 @@ pub struct ResolvedInput {
 /// Human-readable name of the active search engine.
 pub fn SearchEngine.label(engine: SearchEngine) -> str {
     match engine {
-        .BraveSearch => "Brave Search"
         .DuckDuckGo => "DuckDuckGo"
         .Google => "Google"
+        .Wikipedia => "Wikipedia"
     }
 }
 
 /// Cycle to the next configured search engine.
 pub fn SearchEngine.next(engine: SearchEngine) -> SearchEngine {
     match engine {
-        .BraveSearch => .DuckDuckGo
         .DuckDuckGo => .Google
-        .Google => .BraveSearch
+        .Google => .Wikipedia
+        .Wikipedia => .DuckDuckGo
     }
 }
 
 /// Build a full HTTPS search URL with RFC 3986 query percent-encoding.
 pub fn SearchEngine.build_query_url(engine: SearchEngine, query: str) -> str {
     let prefix = match engine {
-        .BraveSearch => "https://search.brave.com/search?q="
         .DuckDuckGo => "https://duckduckgo.com/?q="
         .Google => "https://www.google.com/search?q="
+        .Wikipedia => "https://en.wikipedia.org/w/index.php?search="
     }
     let encoded = percent_encode_query(query)
     let out = "$prefix$encoded"

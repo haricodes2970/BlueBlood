@@ -97,7 +97,7 @@ test "adversarial fuzz corpus: URL, Shields, HTML5, CSS, and Layout survive host
         "http://127.0.0.1:9999/../../../etc/passwd"
     ]
     for u in hostile_urls {
-        let _ = blue_blood.url_util.resolve_omnibox(u, .BraveSearch)
+        let _ = blue_blood.url_util.resolve_omnibox(u, .DuckDuckGo)
         let _ = blocker.should_block_pure(u, true)
     }
 

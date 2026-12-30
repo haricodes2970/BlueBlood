@@ -1019,19 +1019,19 @@ priv fn draw_about_page(
                     blue_blood.theme.logo.draw_bbb_logo(mut ctx, 48.0, p.dark)
                 }
                 v.col("about_titles", ui.Box { gap: 3.0 }) { mut v =>
-                    v.text("about_t", "BlueBlood Browser v1.0.0", title_st)
+                    v.text("about_t", "BlueBlood Browser v0.03", title_st)
                     v.text(
                         "about_s",
-                        "Pure-Blood Linux GPU Release  •  100% Pure Blood 0.0.27  •  OpenSSL 3.5.9  •  Zero-GC",
+                        "Hybrid Pure-Blood Core + Native WebKitGTK  •  Blood 0.0.27  •  OpenSSL 3.5.9  •  Zero-GC",
                         sub_st,
                     )
                 }
             }
             v.rect("about_hr", ui.Box { style: hr_st, w: .Fill, h: .Fixed { pt: 1.0 } })
-            v.text("about_b1", "Theme: Warm Blue (Sapphire & Twilight Dark / Warm Porcelain Light) with native Liquid Glass shaders.", body_st)
+            v.text("about_b1", "Theme: Warm Blue (Sapphire & Twilight Dark / Warm Porcelain Light) with native Wayland chrome.", body_st)
             v.text("about_b2", "Brand Identity: Custom BBB faceted sapphire shield crest (monumental central B flanked by nested B wings).", body_st)
             v.text("about_b3", "Maintainer Agent: Rakta (/rakta)  •  Repository: https://github.com/haricodes2970/BlueBlood", body_st)
-            v.text("about_b4", "Cut Bloat: 19 Brave non-browser modules excluded (Wallet, BAT Ads, Leo AI, News, IPFS, P3A).", body_st)
+            v.text("about_b4", "Architecture: Blood owns tabs, containers, Shields, SQLite profile & OpenSSL 3 Vault; WebKitGTK renders the live web (plus --lite Pure-Blood mode).", body_st)
         }
     }
 }

@@ -2,7 +2,7 @@ namespace blue_blood.commander_tests
 
 test "fuzzy Commander ranks Split View, Private tab, and open tabs accurately" {
     let tabs = blue_blood.tabs.TabManager.new()
-    let _ = tabs.open_tab(blue_blood.url_util.resolve_omnibox("https://blood-lang.org/guide", .BraveSearch), .Personal)
+    let _ = tabs.open_tab(blue_blood.url_util.resolve_omnibox("https://blood-lang.org/guide", .DuckDuckGo), .Personal)
     let bms = [
         blue_blood.msg.BookmarkItem { title: "Rust vs Blood Notes", url: "https://blood-lang.org/notes" }
     ]

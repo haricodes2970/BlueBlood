@@ -25,7 +25,7 @@ pub fn AppSettings.defaults() -> AppSettings {
         dark_mode: true
         vertical_tabs: false
         show_bookmark_bar: true
-        search_engine: .BraveSearch
+        search_engine: .DuckDuckGo
         idle_preset: .FiveMin
         https_first: true
         home_url: "blood://newtab"
@@ -48,17 +48,17 @@ priv fn str_to_bool(s: str, fallback: bool) -> bool {
 
 priv fn engine_to_str(e: blue_blood.url_util.SearchEngine) -> str {
     match e {
-        .BraveSearch => "brave"
         .DuckDuckGo => "ddg"
         .Google => "google"
+        .Wikipedia => "wikipedia"
     }
 }
 
 priv fn str_to_engine(s: str) -> blue_blood.url_util.SearchEngine {
     match s {
-        "ddg" => .DuckDuckGo
         "google" => .Google
-        _ => .BraveSearch
+        "wiki" | "wikipedia" => .Wikipedia
+        _ => .DuckDuckGo
     }
 }
 

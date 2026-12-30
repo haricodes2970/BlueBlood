@@ -68,8 +68,8 @@ pub fn bench_css_cascade_layout(mut b: std.perf.Bencher) -> u64 {
 /// Benchmark `Ctrl+Space` fuzzy Commander ranking over commands, tabs, bookmarks, and history.
 pub fn bench_fuzzy_commander_rank(mut b: std.perf.Bencher) -> u64 {
     let tabs = blue_blood.tabs.TabManager.new()
-    let _ = tabs.open_tab(blue_blood.url_util.resolve_omnibox("https://blood-lang.org", .BraveSearch), .Personal)
-    let _ = tabs.open_tab(blue_blood.url_util.resolve_omnibox("https://github.com/haricodes2970/BlueBlood", .BraveSearch), .Work)
+    let _ = tabs.open_tab(blue_blood.url_util.resolve_omnibox("https://blood-lang.org", .DuckDuckGo), .Personal)
+    let _ = tabs.open_tab(blue_blood.url_util.resolve_omnibox("https://github.com/haricodes2970/BlueBlood", .DuckDuckGo), .Work)
     let bms = [
         blue_blood.msg.BookmarkItem { title: "Blood Lang", url: "https://blood-lang.org" }
         blue_blood.msg.BookmarkItem { title: "BlueBlood Repo", url: "https://github.com/haricodes2970/BlueBlood" }

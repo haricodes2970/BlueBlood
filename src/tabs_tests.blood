@@ -5,7 +5,7 @@ test "tab lifecycle: open, switch, cycle, close, and reopen Ctrl+Shift+T" {
     assert mgr.tabs.len() == 1
     assert mgr.active_url() == "blood://newtab"
 
-    let gh = blue_blood.url_util.resolve_omnibox("github.com", .BraveSearch)
+    let gh = blue_blood.url_util.resolve_omnibox("github.com", .DuckDuckGo)
     let id2 = mgr.open_tab(move gh, .Work)
     assert id2 == 2
     assert mgr.tabs.len() == 2
@@ -33,7 +33,7 @@ test "tab lifecycle: open, switch, cycle, close, and reopen Ctrl+Shift+T" {
 
 test "pinned tab resists accidental close and closing last tab resets to newtab" {
     let mgr = blue_blood.tabs.TabManager.new()
-    let bl = blue_blood.url_util.resolve_omnibox("blood-lang.org", .BraveSearch)
+    let bl = blue_blood.url_util.resolve_omnibox("blood-lang.org", .DuckDuckGo)
     mgr.navigate_active(move bl)
     mgr.toggle_pin_active()
     assert !mgr.close_tab(0, false)
@@ -49,8 +49,8 @@ test "back, forward, and forward-branch truncation work deterministically" {
     assert !mgr.can_go_back()
     assert !mgr.can_go_forward()
 
-    mgr.navigate_active(blue_blood.url_util.resolve_omnibox("blood-lang.org", .BraveSearch))
-    mgr.navigate_active(blue_blood.url_util.resolve_omnibox("github.com/haricodes2970/BlueBlood", .BraveSearch))
+    mgr.navigate_active(blue_blood.url_util.resolve_omnibox("blood-lang.org", .DuckDuckGo))
+    mgr.navigate_active(blue_blood.url_util.resolve_omnibox("github.com/haricodes2970/BlueBlood", .DuckDuckGo))
     assert mgr.can_go_back()
     assert !mgr.can_go_forward()
 
@@ -62,16 +62,16 @@ test "back, forward, and forward-branch truncation work deterministically" {
     assert mgr.active_url() == "https://github.com/haricodes2970/BlueBlood"
 
     assert mgr.go_back()
-    mgr.navigate_active(blue_blood.url_util.resolve_omnibox("blood://memory", .BraveSearch))
+    mgr.navigate_active(blue_blood.url_util.resolve_omnibox("blood://memory", .DuckDuckGo))
     assert !mgr.can_go_forward()
     assert mgr.tabs[0].nav_stack.len() == 3
 }
 
 test "anti-bloat tab discarding shrinks resident memory and wakes cleanly on focus" {
     let mgr = blue_blood.tabs.TabManager.new()
-    mgr.navigate_active(blue_blood.url_util.resolve_omnibox("blood-lang.org/docs", .BraveSearch))
-    let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("github.com/anomalyco/blood", .BraveSearch), .Personal)
-    let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("search.brave.com", .BraveSearch), .Private)
+    mgr.navigate_active(blue_blood.url_util.resolve_omnibox("blood-lang.org/docs", .DuckDuckGo))
+    let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("github.com/anomalyco/blood", .DuckDuckGo), .Personal)
+    let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("duckduckgo.com", .DuckDuckGo), .Private)
 
     let before_bytes = mgr.estimated_total_bytes()
     let slept = mgr.discard_all_background()

@@ -86,7 +86,7 @@ pub fn BrowserState.new() -> BrowserState {
         site_shield_prefs: []
         custom_shield_rules: []
         last_bookmarks_json: ""
-        search_engine: .BraveSearch
+        search_engine: .DuckDuckGo
         next_container: .Personal
         bookmarks: default_bookmarks()
         show_bookmark_bar: true

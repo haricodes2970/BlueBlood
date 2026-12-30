@@ -69,12 +69,12 @@ test "SHA-256 download verifier validates RFC vector, flags mismatch, and keeps 
 test "Crash-safe session restore preserves Personal/Work/Banking tabs and excludes Private tabs" {
     provide { std.sys.MemFs() } {
         let mgr = blue_blood.tabs.TabManager.new()
-        mgr.navigate_active(blue_blood.url_util.resolve_omnibox("https://blood-lang.org", .BraveSearch))
+        mgr.navigate_active(blue_blood.url_util.resolve_omnibox("https://blood-lang.org", .DuckDuckGo))
         mgr.tabs[0].pinned = true
         mgr.tabs[0].zoom = 1.3
-        let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("https://work.example/board", .BraveSearch), .Work)
-        let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("https://bank.example/home", .BraveSearch), .Banking)
-        let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("https://private.example/otr", .BraveSearch), .Private)
+        let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("https://work.example/board", .DuckDuckGo), .Work)
+        let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("https://bank.example/home", .DuckDuckGo), .Banking)
+        let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("https://private.example/otr", .DuckDuckGo), .Private)
 
         let .Ok(conn1) = (try blue_blood.storage.db.open_and_migrate("/mem/sess.db")) else {
             assert false

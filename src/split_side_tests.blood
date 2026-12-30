@@ -2,7 +2,7 @@ namespace blue_blood.split_side_tests
 
 test "SplitViewState toggles, resolves secondary tab, and swaps active pane cleanly" {
     let mgr = blue_blood.tabs.TabManager.new()
-    let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("https://blood-lang.org", .BraveSearch), .Work)
+    let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("https://blood-lang.org", .DuckDuckGo), .Work)
     assert mgr.active_index == 1
 
     let sv = blue_blood.split_view.SplitViewState.new()
