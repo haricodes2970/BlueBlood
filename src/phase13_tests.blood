@@ -1,0 +1,51 @@
+namespace blue_blood.phase13_tests
+
+test "v0.03 defaults to DuckDuckGo with zero Brave Search branding and cycles Google -> Wikipedia -> DuckDuckGo" {
+    let s = blue_blood.shell.BrowserState.new()
+    assert s.search_engine == .DuckDuckGo
+    let q = blue_blood.url_util.resolve_omnibox("youtube", s.search_engine)
+    assert q.kind == .SearchQuery
+    assert q.url == "https://duckduckgo.com/?q=youtube"
+    assert !q.url.contains("brave")
+    assert s.search_engine.next() == .Google
+    assert s.search_engine.next().next() == .Wikipedia
+    assert s.search_engine.next().next().next() == .DuckDuckGo
+}
+
+test "ShieldsBlocker compiles native WebKitUserContentFilterStore JSON rules with custom rules and cosmetic selectors" {
+    let blocker = blue_blood.shields.blocker.ShieldsBlocker.with_defaults()
+    assert blocker.add_rule("||tracker-v003.example^")
+    let json = blue_blood.shields.webkit_rules.compile_webkit_content_filter_json(blocker)
+    assert json.starts_with("[")
+    assert json.ends_with("]")
+    assert json.contains("doubleclick\\\\.net")
+    assert json.contains("tracker-v003\\\\.example")
+    assert json.contains("css-display-none")
+    assert json.contains("third-party")
+}
+
+test "internal_html renders Warm Blue BBB NewTab, Memory, Shields, History, Bookmarks, Settings, Shortcuts, and About" {
+    let s = blue_blood.shell.BrowserState.new()
+    let newtab = blue_blood.engine.internal_html.render_internal_page(.NewTab, s)
+    assert newtab.contains("BlueBlood Browser")
+    assert newtab.contains("v0.03 Hybrid")
+    assert newtab.contains("DuckDuckGo")
+    assert newtab.contains("youtube.com")
+    assert newtab.contains("bb-action://search?q=")
+    assert !newtab.contains("Brave Search")
+
+    let mem = blue_blood.engine.internal_html.render_internal_page(.Memory, s)
+    assert mem.contains("Auto-Sleep")
+    assert mem.contains("bb-action://sleep-bg")
+
+    let sh = blue_blood.engine.internal_html.render_internal_page(.Shields, s)
+    assert sh.contains("doubleclick.net")
+
+    let cfg = blue_blood.engine.internal_html.render_internal_page(.Settings, s)
+    assert cfg.contains("bb-action://toggle-theme")
+    assert cfg.contains("bb-action://cycle-search")
+
+    let about = blue_blood.engine.internal_html.render_internal_page(.About, s)
+    assert about.contains("v0.03")
+    assert about.contains("WebKitGTK")
+}

@@ -31,9 +31,9 @@ pub fn compile_webkit_content_filter_json(blocker: blue_blood.shields.blocker.Sh
             if count > 0 {
                 out.push_bytes(",")
             }
-            out.push_bytes("{\"trigger\":{\"url-filter\":\"^https?://([^/]+\\\\.)?")
+            out.push_bytes("{\"trigger\":{\"url-filter\":\"^https?://[^/]*")
             out.push_bytes(esc)
-            out.push_bytes("([:/?]|$)\",\"load-type\":[\"third-party\"]},\"action\":{\"type\":\"block\"}}")
+            out.push_bytes("\",\"load-type\":[\"third-party\"]},\"action\":{\"type\":\"block\"}}")
             count += 1
         }
     }

@@ -314,11 +314,20 @@ static WebKitWebContext *bb_get_container_context(int32_t container, bool is_pri
         );
     }
 
+    /* BlueBlood Memory Discipline: cap WebProcess memory & trigger early GC/cache eviction */
+    WebKitMemoryPressureSettings *mps = webkit_memory_pressure_settings_new();
+    webkit_memory_pressure_settings_set_memory_limit(mps, 300);
+    webkit_memory_pressure_settings_set_strict_threshold(mps, 0.75);
+    webkit_memory_pressure_settings_set_conservative_threshold(mps, 0.50);
+    webkit_memory_pressure_settings_set_poll_interval(mps, 10.0);
+    webkit_website_data_manager_set_memory_pressure_settings(mps);
+    webkit_memory_pressure_settings_free(mps);
+
     WebKitWebContext *ctx = webkit_web_context_new_with_website_data_manager(dm);
     g_object_unref(dm);
 
-    /* Keep memory footprint tight: share process pool smartly while isolating containers */
-    webkit_web_context_set_cache_model(ctx, WEBKIT_CACHE_MODEL_WEB_BROWSER);
+    /* Low-RAM document-browser cache model + shared process pool per container */
+    webkit_web_context_set_cache_model(ctx, WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER);
     webkit_web_context_set_process_model(ctx, WEBKIT_PROCESS_MODEL_MULTIPLE_SECONDARY_PROCESSES);
 
     g_host.contexts[container] = ctx;
@@ -436,7 +445,6 @@ static GtkWidget *bb_build_webview(BBTabSlot *slot) {
     webkit_settings_set_enable_media_stream(ws, TRUE);
     webkit_settings_set_enable_smooth_scrolling(ws, TRUE);
     webkit_settings_set_enable_developer_extras(ws, TRUE);
-    webkit_settings_set_enable_dns_prefetching(ws, TRUE);
     webkit_settings_set_enable_html5_database(ws, !slot->is_private);
     webkit_settings_set_enable_html5_local_storage(ws, !slot->is_private);
     webkit_settings_set_javascript_can_open_windows_automatically(ws, FALSE);
