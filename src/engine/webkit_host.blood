@@ -114,6 +114,7 @@ priv fn sync_bookmarks_bar(s: blue_blood.shell.BrowserState) needs { blue_blood.
 priv fn sync_chrome_and_omnibox(s: blue_blood.shell.BrowserState) needs { blue_blood.engine.webkit_ffi.WebKitHost } {
     let idx = s.tabs.active_index
     let active_url = s.tabs.active_url()
+    let display_url = if active_url == "blood://newtab" { "" } else { active_url }
     let sec_mode: i32 = if active_url.starts_with("https://") {
         1
     } else if active_url.starts_with("http://") {
@@ -122,7 +123,7 @@ priv fn sync_chrome_and_omnibox(s: blue_blood.shell.BrowserState) needs { blue_b
         0
     }
     let ph = "Search with ${s.search_engine.label()} or enter web address..."
-    let u_bytes: [u8] = active_url
+    let u_bytes: [u8] = display_url
     let ph_bytes: [u8] = ph
     let _ = blue_blood.engine.webkit_ffi.WebKitHost.set_omnibox(
         u_bytes,

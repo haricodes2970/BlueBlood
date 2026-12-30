@@ -1030,7 +1030,7 @@ int32_t bb_wk_set_omnibox(
     char *ph = bb_dup_slice(ph_ptr, ph_len);
 
     g_host.updating_omnibox = true;
-    if (url && !gtk_widget_has_focus(g_host.omnibox)) {
+    if (url && (url_len == 0 || !gtk_widget_has_focus(g_host.omnibox))) {
         gtk_entry_set_text(GTK_ENTRY(g_host.omnibox), url);
     }
     if (ph) {
@@ -1049,7 +1049,7 @@ int32_t bb_wk_set_omnibox(
         gtk_label_set_text(GTK_LABEL(g_host.lock_label), "HTTP");
         gtk_style_context_add_class(lsc, "bb-lock-plain");
     } else {
-        gtk_label_set_text(GTK_LABEL(g_host.lock_label), "BBB");
+        gtk_label_set_text(GTK_LABEL(g_host.lock_label), url_len == 0 ? "Web" : "BBB");
         gtk_style_context_add_class(lsc, "bb-lock-internal");
     }
 
