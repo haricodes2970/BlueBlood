@@ -22,16 +22,14 @@ Reverse-engineer and deliver **Brave-class browser features** (tabs, omnibox, na
 
 Also always consult `/home/hari007/.agents/skills/blood/SKILL.md` and run `blood pkg search <kw>` / `blood map --sig 'std.*<kw>*'` before writing any reusable helper.
 
-## Mandatory Session Protocol
+## Mandatory Session & Phase Protocol
 
-1. **AgentBridge First:** At session start, read `.AgentBridge/goal.md`, `.AgentBridge/next.md`, `.AgentBridge/state.md`, `.AgentBridge/git-state.md`. Update `.AgentBridge/state.md` and `.AgentBridge/next.md` immediately after every meaningful edit, test run, or decision.
-2. **Obsidian Diary:** Log daily progress, architecture decisions, and benchmark results to `/home/hari007/Documents/Obsidian Vault/BlueBlood/`.
-3. **Verification Gate:** Every code change must pass:
-   - `blood check`
-   - `blood test`
-   - `blood lint`
-   - `blood build`
-4. **Git Discipline:** Commit clean, atomic milestones on `main` and push to `origin` (`https://github.com/haricodes2970/BlueBlood`).
+1. **AgentBridge First (Machine-Dense):** At session start, read `.AgentBridge/goal.md`, `.AgentBridge/next.md`, `.AgentBridge/state.md`, `.AgentBridge/code-map.md`. Keep `.AgentBridge/*` and Obsidian `/home/hari007/Documents/Obsidian Vault/BlueBlood/*` **strictly agent-friendly / machine-dense** (symbol maps, compiler laws, byte metrics, zero human fluff).
+2. **Sub-Phases, Smoke Tests & Human `docs/phaseN.md` Documentary:**
+   - Execute every phase in explicit sub-phases (`N.1`, `N.2`, ...).
+   - Run full smoke tests (`blood check`, `blood test`, `blood lint`, `blood build`, headless `ui.Scene` tests, and binary runtime checks) before closing a phase.
+   - Before advancing to Phase `N+1`, write `docs/phaseN.md` as a **human-friendly, plain-English engineering documentary** teaching Hari how every concept, file, and design choice works under the hood—then pause for Hari's review.
+3. **Git Discipline:** Commit clean, atomic milestones on `main` (never commit compiled `blue_blood` binary) and push to `origin` (`https://github.com/haricodes2970/BlueBlood`).
 
 ## Non-Negotiable Engineering Laws
 

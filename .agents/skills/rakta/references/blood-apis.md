@@ -4,18 +4,17 @@ All `Dep` and `Grant` entries below were verified with `blood pkg add <pkg> --dr
 
 ## 1. Verified `package.blood` Dependencies & Grants
 
-### Native Linux GUI (`ui`, `ui.app`, `ui.desktop`)
+### Native Linux GUI (`ui`, `ui.app`, `ui.tokens`, `ui.desktop`)
 ```blood
 deps: [
     Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
     Dep { name: "ui.app", source: .Blood, allow_ffi: true }
-    Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
-]
-grants: [
-    Grant { via: ["ui.app", "ui"], source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    Dep { name: "ui.tokens", source: .Blood } // required whenever naming ui.tokens.Theme
 ]
 ```
-Note: `ui` links 13 C sources / 20 libs and requires callback `blood_ui_live_relayout_cb`. Keep one `Grant` per target (last name in `via`).
+- **Direct-Dep Grant Law:** Never add `Grant { via: ["ui.app", "ui"], ... }` when `ui` is already a direct `Dep` (`exceeds its package.blood edge`).
+- **Auto-Clone Law:** Non-linear structs/enums implement `Clone` automatically; `@derive(Clone)` is rejected (`derive_attr`).
+- **Linux GPU Host (`wgpu-native v29`):** External `.Blood` packages cannot `#include` headers from `$HOME`; `pkg/ui` probes `/usr/local/include/webgpu/{webgpu,wgpu}.h` and `/usr/local/lib/libwgpu_native.so` (`./scripts/enable-linux-gpu.sh`).
 
 ### Networking (`http`, `http.tls`, `brotli`)
 ```blood

@@ -1,0 +1,521 @@
+namespace blue_blood.shell
+
+/// Root state for one Blue Blood browser window.
+pub struct BrowserState {
+    pub tabs: blue_blood.tabs.TabManager
+    pub omnibox_text: str
+    pub search_engine: blue_blood.url_util.SearchEngine
+    pub next_container: blue_blood.tabs.ContainerKind
+    pub bookmarks: Vec<blue_blood.msg.BookmarkItem>
+    pub show_bookmark_bar: bool
+    pub dark_mode: bool
+    pub status_note: str
+}
+
+priv fn default_bookmarks() -> Vec<blue_blood.msg.BookmarkItem> {
+    [
+        blue_blood.msg.BookmarkItem { title: "Blood Lang", url: "https://blood-lang.org" }
+        blue_blood.msg.BookmarkItem { title: "BlueBlood Repo", url: "https://github.com/haricodes2970/BlueBlood" }
+        blue_blood.msg.BookmarkItem { title: "RAM Profiler", url: "blood://memory" }
+        blue_blood.msg.BookmarkItem { title: "Shields", url: "blood://shields" }
+        blue_blood.msg.BookmarkItem { title: "Shortcuts", url: "blood://shortcuts" }
+    ]
+}
+
+/// Construct default Phase 1 browser state ready for desktop or headless execution.
+pub fn BrowserState.new() -> BrowserState {
+    let tabs = blue_blood.tabs.TabManager.new()
+    let active_url = tabs.active_url()
+    BrowserState {
+        tabs
+        omnibox_text: active_url
+        search_engine: .BraveSearch
+        next_container: .Personal
+        bookmarks: default_bookmarks()
+        show_bookmark_bar: true
+        dark_mode: true
+        status_note: "Ready - Zero-GC Blood 0.0.27 Shell"
+    }
+}
+
+/// Construct browser state booted straight to an initial URL or query from CLI argv.
+pub fn BrowserState.with_initial_url(raw_url: str) -> BrowserState {
+    let s = BrowserState.new()
+    let resolved = blue_blood.url_util.resolve_omnibox(raw_url, s.search_engine)
+    s.tabs.navigate_active(move resolved)
+    s.omnibox_text = s.tabs.active_url()
+    s.status_note = "Opened startup target"
+    s
+}
+
+pub fn BrowserState.theme(s: BrowserState) -> ui.tokens.Theme {
+    if s.dark_mode { .Dark } else { .Light }
+}
+
+pub fn BrowserState.is_active_bookmarked(s: BrowserState) -> bool {
+    let current = s.tabs.active_url()
+    for bm in s.bookmarks {
+        if bm.url == current {
+            return true
+        }
+    }
+    false
+}
+
+priv fn sync_omnibox_from_active(mut s: BrowserState) {
+    s.omnibox_text = s.tabs.active_url()
+}
+
+priv fn toggle_active_bookmark(mut s: BrowserState) {
+    let url = s.tabs.active_url()
+    let title = if s.tabs.active_index < s.tabs.tabs.len() {
+        s.tabs.tabs[s.tabs.active_index].title.clone()
+    } else {
+        url.clone()
+    }
+    if s.is_active_bookmarked() {
+        let kept: Vec<blue_blood.msg.BookmarkItem> = []
+        for bm in s.bookmarks {
+            if bm.url != url {
+                kept.push(bm.clone())
+            }
+        }
+        s.bookmarks = move kept
+        s.status_note = "Removed bookmark: $title"
+    } else {
+        s.bookmarks.push(blue_blood.msg.BookmarkItem { title: title.clone(), url })
+        s.status_note = "Bookmarked: $title"
+    }
+}
+
+/// Unidirectional state reducer handling all user and keyboard actions.
+pub fn on(mut s: BrowserState, move msg: blue_blood.msg.Msg, mut cmds: ui.Cmds<blue_blood.msg.Msg>) {
+    match move msg {
+        .NewTab => {
+            let fresh = blue_blood.url_util.resolve_omnibox("blood://newtab", s.search_engine)
+            let id = s.tabs.open_tab(move fresh, s.next_container)
+            sync_omnibox_from_active(mut s)
+            s.status_note = "Opened tab #$id (${s.next_container.label()})"
+        }
+        .NewTabInContainer { container } => {
+            let fresh = blue_blood.url_util.resolve_omnibox("blood://newtab", s.search_engine)
+            let id = s.tabs.open_tab(move fresh, container)
+            sync_omnibox_from_active(mut s)
+            s.status_note = "Opened isolated ${container.label()} tab #$id"
+        }
+        .SwitchTab { index } => {
+            if s.tabs.switch_to(index) {
+                sync_omnibox_from_active(mut s)
+                s.status_note = "Focused tab #${s.tabs.tabs[s.tabs.active_index].id}"
+            }
+        }
+        .CloseTab { index } => {
+            if s.tabs.close_tab(index, false) {
+                sync_omnibox_from_active(mut s)
+                s.status_note = "Closed tab (Ctrl+Shift+T to restore)"
+            } else {
+                s.status_note = "Tab is pinned - unpin before closing"
+            }
+        }
+        .CloseActiveTab => {
+            let idx = s.tabs.active_index
+            if s.tabs.close_tab(idx, false) {
+                sync_omnibox_from_active(mut s)
+                s.status_note = "Closed active tab (Ctrl+Shift+T to restore)"
+            } else {
+                s.status_note = "Active tab is pinned - unpin first"
+            }
+        }
+        .ReopenClosedTab => {
+            if s.tabs.reopen_closed() {
+                sync_omnibox_from_active(mut s)
+                s.status_note = "Restored recently closed tab"
+            } else {
+                s.status_note = "No closed tabs to restore"
+            }
+        }
+        .DuplicateActiveTab => {
+            let id = s.tabs.duplicate_active()
+            sync_omnibox_from_active(mut s)
+            s.status_note = "Duplicated into tab #$id"
+        }
+        .NextTab => {
+            s.tabs.next_tab()
+            sync_omnibox_from_active(mut s)
+        }
+        .PrevTab => {
+            s.tabs.prev_tab()
+            sync_omnibox_from_active(mut s)
+        }
+        .TogglePinActive => {
+            s.tabs.toggle_pin_active()
+            let pinned = s.tabs.tabs[s.tabs.active_index].pinned
+            s.status_note = if pinned { "Pinned active tab" } else { "Unpinned active tab" }
+        }
+        .ToggleMuteActive => {
+            s.tabs.toggle_mute_active()
+            let muted = s.tabs.tabs[s.tabs.active_index].muted
+            s.status_note = if muted { "Muted tab audio" } else { "Unmuted tab audio" }
+        }
+        .ToggleStripLayout => {
+            s.tabs.toggle_strip_layout()
+            s.status_note = "Switched to ${s.tabs.layout.label()}"
+        }
+        .DiscardTab { index } => {
+            if s.tabs.discard_tab(index) {
+                s.status_note = "Slept background tab (buffer freed)"
+            }
+        }
+        .DiscardAllBackground => {
+            let count = s.tabs.discard_all_background()
+            s.status_note = "Slept $count background tab(s)"
+        }
+        .OmniboxEdited { text } => {
+            s.omnibox_text = move text
+        }
+        .SubmitOmnibox => {
+            let resolved = blue_blood.url_util.resolve_omnibox(s.omnibox_text.clone(), s.search_engine)
+            let dest = resolved.url.clone()
+            s.tabs.navigate_active(move resolved)
+            sync_omnibox_from_active(mut s)
+            s.status_note = "Navigated to $dest"
+        }
+        .QuickNavigate { raw } => {
+            let resolved = blue_blood.url_util.resolve_omnibox(raw, s.search_engine)
+            let dest = resolved.url.clone()
+            s.tabs.navigate_active(move resolved)
+            sync_omnibox_from_active(mut s)
+            s.status_note = "Navigated to $dest"
+        }
+        .GoBack => {
+            if s.tabs.go_back() {
+                sync_omnibox_from_active(mut s)
+                s.status_note = "Navigated back"
+            }
+        }
+        .GoForward => {
+            if s.tabs.go_forward() {
+                sync_omnibox_from_active(mut s)
+                s.status_note = "Navigated forward"
+            }
+        }
+        .ReloadActive => {
+            s.tabs.reload_active()
+            s.status_note = "Reloaded ${s.tabs.active_url()}"
+        }
+        .GoHome => {
+            s.tabs.go_home(s.search_engine)
+            sync_omnibox_from_active(mut s)
+            s.status_note = "Navigated Home"
+        }
+        .CycleSearchEngine => {
+            s.search_engine = s.search_engine.next()
+            s.status_note = "Default search: ${s.search_engine.label()}"
+        }
+        .CycleNewTabContainer => {
+            s.next_container = s.next_container.next()
+            s.status_note = "New tab container: ${s.next_container.label()}"
+        }
+        .ToggleShieldsActive => {
+            s.tabs.toggle_shields_active()
+            let up = s.tabs.tabs[s.tabs.active_index].shields_up
+            s.status_note = if up { "Shields UP for active site" } else { "Shields DOWN for active site" }
+        }
+        .ToggleBookmarkBar => {
+            s.show_bookmark_bar = !s.show_bookmark_bar
+        }
+        .ToggleBookmarkActive => {
+            toggle_active_bookmark(mut s)
+        }
+        .ToggleTheme => {
+            s.dark_mode = !s.dark_mode
+        }
+        .QuitApp => {
+            cmds.quit()
+        }
+    }
+}
+
+priv fn format_tab_button_label(tab: blue_blood.tabs.Tab, is_active: bool) -> str {
+    let pin_tag = if tab.pinned { "[P] " } else { "" }
+    let mute_tag = if tab.muted { "[M] " } else { "" }
+    let sleep_tag = if tab.status is .Discarded { "[Zz] " } else { "" }
+    let cont_tag = tab.container.short_tag()
+    let focus_dot = if is_active { "* " } else { "" }
+    "$focus_dot$pin_tag$mute_tag$sleep_tag$cont_tag${tab.title}"
+}
+
+priv fn bind_global_shortcuts(mut v: ui.View<blue_blood.msg.Msg>) {
+    v.key(.Enter, ui.Mods {}, .SubmitOmnibox)
+    v.key(.Char { ch: 't' }, ui.Mods { ctrl: true }, .NewTab)
+    v.key(.Char { ch: 't' }, ui.Mods { ctrl: true, shift: true }, .ReopenClosedTab)
+    v.key(.Char { ch: 'w' }, ui.Mods { ctrl: true }, .CloseActiveTab)
+    v.key(.Char { ch: 'r' }, ui.Mods { ctrl: true }, .ReloadActive)
+    v.key(.Char { ch: 'd' }, ui.Mods { ctrl: true }, .ToggleBookmarkActive)
+    v.key(.Char { ch: 'b' }, ui.Mods { ctrl: true }, .ToggleBookmarkBar)
+    v.key(.Tab, ui.Mods { ctrl: true }, .NextTab)
+    v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .PrevTab)
+    v.key(.Left, ui.Mods { opt: true }, .GoBack)
+    v.key(.Right, ui.Mods { opt: true }, .GoForward)
+    v.key(.Home, ui.Mods { opt: true }, .GoHome)
+    v.key(.Char { ch: 'q' }, ui.Mods { ctrl: true }, .QuitApp)
+}
+
+priv fn draw_tab_items(s: BrowserState, vertical: bool, mut v: ui.View<blue_blood.msg.Msg>) {
+    let theme = s.theme()
+    for i in 0..s.tabs.tabs.len() {
+        let is_active = i == s.tabs.active_index
+        let lbl = format_tab_button_label(s.tabs.tabs[i], is_active)
+        let kind: ui.kit.ButtonKind = if is_active { .Primary } else { .Secondary }
+        v.row("tab_cell_$i", ui.Box {
+            w: if vertical { .Fill } else { .Hug }
+            gap: 4.0
+            align: .Center
+        }) { mut v =>
+            ui.kit.button(
+                mut v,
+                "tab_pick_$i",
+                lbl,
+                ui.kit.ButtonStyle { kind, size: .Sm, fill: vertical },
+                theme,
+                .SwitchTab { index: i },
+            )
+            if !s.tabs.tabs[i].pinned {
+                ui.kit.button(
+                    mut v,
+                    "tab_x_$i",
+                    "x",
+                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+                    theme,
+                    .CloseTab { index: i },
+                )
+            }
+        }
+    }
+    ui.kit.button(
+        mut v,
+        "new_tab_btn",
+        "+ New",
+        ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: vertical },
+        theme,
+        .NewTab,
+    )
+}
+
+priv fn draw_toolbar(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
+    let theme = s.theme()
+    let active_idx = s.tabs.active_index
+    let shields_up = active_idx < s.tabs.tabs.len() && s.tabs.tabs[active_idx].shields_up
+    let pinned = active_idx < s.tabs.tabs.len() && s.tabs.tabs[active_idx].pinned
+    let starred = s.is_active_bookmarked()
+
+    let bar_style = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 8.0)
+        bg: .Some(if s.dark_mode { ui.Color.srgb(20, 24, 33, 1.0) } else { ui.Color.srgb(238, 241, 246, 1.0) })
+    })
+
+    v.row("nav_toolbar", ui.Box { style: bar_style, gap: 6.0, align: .Center }) { mut v =>
+        ui.kit.button(
+            mut v,
+            "btn_back",
+            "<",
+            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: !s.tabs.can_go_back() },
+            theme,
+            .GoBack,
+        )
+        ui.kit.button(
+            mut v,
+            "btn_fwd",
+            ">",
+            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: !s.tabs.can_go_forward() },
+            theme,
+            .GoForward,
+        )
+        ui.kit.button(
+            mut v,
+            "btn_reload",
+            "Reload",
+            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
+            theme,
+            .ReloadActive,
+        )
+        ui.kit.button(
+            mut v,
+            "btn_home",
+            "Home",
+            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
+            theme,
+            .GoHome,
+        )
+
+        v.field(
+            "omnibox",
+            "Search or enter address / blood://...",
+            s.omnibox_text,
+            ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } },
+        ) { move next => blue_blood.msg.Msg.OmniboxEdited { text: move next } }
+
+        ui.kit.button(
+            mut v,
+            "btn_go",
+            "Go",
+            ui.kit.ButtonStyle { kind: .Primary, size: .Sm },
+            theme,
+            .SubmitOmnibox,
+        )
+        ui.kit.button(
+            mut v,
+            "btn_star",
+            if starred { "Starred" } else { "Star" },
+            ui.kit.ButtonStyle { kind: if starred { .Primary } else { .Ghost }, size: .Sm },
+            theme,
+            .ToggleBookmarkActive,
+        )
+        ui.kit.button(
+            mut v,
+            "btn_pin",
+            if pinned { "Unpin" } else { "Pin" },
+            ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+            theme,
+            .TogglePinActive,
+        )
+        ui.kit.button(
+            mut v,
+            "btn_shields",
+            if shields_up { "Shields: ON" } else { "Shields: OFF" },
+            ui.kit.ButtonStyle { kind: if shields_up { .Secondary } else { .Danger }, size: .Sm },
+            theme,
+            .ToggleShieldsActive,
+        )
+        ui.kit.button(
+            mut v,
+            "btn_engine",
+            s.search_engine.label(),
+            ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+            theme,
+            .CycleSearchEngine,
+        )
+        ui.kit.button(
+            mut v,
+            "btn_layout",
+            if s.tabs.layout is .Horizontal { "Vert Tabs" } else { "Horiz Tabs" },
+            ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+            theme,
+            .ToggleStripLayout,
+        )
+        ui.kit.button(
+            mut v,
+            "btn_theme",
+            if s.dark_mode { "Light" } else { "Dark" },
+            ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+            theme,
+            .ToggleTheme,
+        )
+    }
+}
+
+priv fn draw_bookmark_bar(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
+    if !s.show_bookmark_bar {
+        return
+    }
+    let theme = s.theme()
+    let bm_style = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 4.0)
+        bg: .Some(if s.dark_mode { ui.Color.srgb(16, 19, 27, 1.0) } else { ui.Color.srgb(245, 247, 250, 1.0) })
+    })
+    v.row("bookmark_bar", ui.Box { style: bm_style, gap: 6.0, align: .Center }) { mut v =>
+        for i in 0..s.bookmarks.len() {
+            let target = s.bookmarks[i].url.clone()
+            ui.kit.button(
+                mut v,
+                "bm_chip_$i",
+                s.bookmarks[i].title,
+                ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+                theme,
+                .QuickNavigate { raw: target },
+            )
+        }
+        ui.kit.button(
+            mut v,
+            "btn_cont_cycle",
+            "Next Tab: ${s.next_container.label()}",
+            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
+            theme,
+            .CycleNewTabContainer,
+        )
+        ui.kit.button(
+            mut v,
+            "btn_reopen",
+            "Reopen Closed (${s.tabs.closed_tabs.len()})",
+            ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, disabled: s.tabs.closed_tabs.is_empty() },
+            theme,
+            .ReopenClosedTab,
+        )
+    }
+}
+
+priv fn draw_status_footer(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
+    let counts = s.tabs.counts()
+    let total_bytes = s.tabs.estimated_total_bytes()
+    let foot_style = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 5.0)
+        bg: .Some(if s.dark_mode { ui.Color.srgb(14, 17, 24, 1.0) } else { ui.Color.srgb(232, 236, 242, 1.0) })
+    })
+    v.row("status_footer", ui.Box { style: foot_style, justify: .SpaceBetween, align: .Center }) { mut v =>
+        v.label(s.status_note)
+        v.label("Tabs: ${s.tabs.tabs.len()} (Active ${counts.active} | Bg ${counts.background} | Slept ${counts.discarded}) | Tab State: $total_bytes B")
+    }
+}
+
+/// Declarative root frame renderer for Blue Blood's native Linux window.
+pub fn draw(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
+    bind_global_shortcuts(mut v)
+    let root_bg = v.style(ui.Style {
+        bg: .Some(if s.dark_mode { ui.Color.srgb(11, 14, 20, 1.0) } else { ui.Color.srgb(250, 251, 253, 1.0) })
+    })
+
+    v.col("browser_root", ui.Box { style: root_bg, w: .Fill, h: .Fill }) { mut v =>
+        if s.tabs.layout is .Horizontal {
+            let strip_style = v.style(ui.Style {
+                pad: ui.Insets.xy(8.0, 6.0)
+                bg: .Some(if s.dark_mode { ui.Color.srgb(13, 16, 23, 1.0) } else { ui.Color.srgb(228, 233, 240, 1.0) })
+            })
+            v.row("horiz_tab_strip", ui.Box { style: strip_style, gap: 6.0, align: .Center }) { mut v =>
+                draw_tab_items(s, false, mut v)
+            }
+        }
+
+        draw_toolbar(s, mut v)
+        draw_bookmark_bar(s, mut v)
+
+        v.row("workspace_area", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.tabs.layout is .Vertical {
+                let side_style = v.style(ui.Style {
+                    pad: ui.Insets.all(8.0)
+                    bg: .Some(if s.dark_mode { ui.Color.srgb(15, 18, 26, 1.0) } else { ui.Color.srgb(233, 237, 244, 1.0) })
+                })
+                v.col("vert_tab_strip", ui.Box {
+                    style: side_style
+                    w: .Fixed { pt: 230.0 }
+                    h: .Fill
+                    gap: 6.0
+                }) { mut v =>
+                    draw_tab_items(s, true, mut v)
+                }
+            }
+
+            let content_pad = v.style(ui.Style { pad: ui.Insets.all(16.0) })
+            v.scroll("viewport_scroll", ui.Box { style: content_pad, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                blue_blood.webui.draw_viewport(
+                    s.tabs,
+                    s.bookmarks.view_of(),
+                    s.search_engine,
+                    s.theme(),
+                    mut v,
+                )
+            }
+        }
+
+        draw_status_footer(s, mut v)
+    }
+}

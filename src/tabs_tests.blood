@@ -1,0 +1,91 @@
+namespace blue_blood.tabs_tests
+
+test "tab lifecycle: open, switch, cycle, close, and reopen Ctrl+Shift+T" {
+    let mgr = blue_blood.tabs.TabManager.new()
+    assert mgr.tabs.len() == 1
+    assert mgr.active_url() == "blood://newtab"
+
+    let gh = blue_blood.url_util.resolve_omnibox("github.com", .BraveSearch)
+    let id2 = mgr.open_tab(move gh, .Work)
+    assert id2 == 2
+    assert mgr.tabs.len() == 2
+    assert mgr.active_index == 1
+    assert mgr.tabs[0].status == .Background
+    assert mgr.tabs[1].status == .Active
+    assert mgr.tabs[1].container == .Work
+
+    mgr.next_tab()
+    assert mgr.active_index == 0
+    mgr.prev_tab()
+    assert mgr.active_index == 1
+
+    let closed = mgr.close_tab(1, false)
+    assert closed
+    assert mgr.tabs.len() == 1
+    assert mgr.active_url() == "blood://newtab"
+
+    let restored = mgr.reopen_closed()
+    assert restored
+    assert mgr.tabs.len() == 2
+    assert mgr.active_url() == "https://github.com"
+    assert mgr.tabs[1].container == .Work
+}
+
+test "pinned tab resists accidental close and closing last tab resets to newtab" {
+    let mgr = blue_blood.tabs.TabManager.new()
+    let bl = blue_blood.url_util.resolve_omnibox("blood-lang.org", .BraveSearch)
+    mgr.navigate_active(move bl)
+    mgr.toggle_pin_active()
+    assert !mgr.close_tab(0, false)
+    assert mgr.tabs.len() == 1
+
+    assert mgr.close_tab(0, true)
+    assert mgr.tabs.len() == 1
+    assert mgr.active_url() == "blood://newtab"
+}
+
+test "back, forward, and forward-branch truncation work deterministically" {
+    let mgr = blue_blood.tabs.TabManager.new()
+    assert !mgr.can_go_back()
+    assert !mgr.can_go_forward()
+
+    mgr.navigate_active(blue_blood.url_util.resolve_omnibox("blood-lang.org", .BraveSearch))
+    mgr.navigate_active(blue_blood.url_util.resolve_omnibox("github.com/haricodes2970/BlueBlood", .BraveSearch))
+    assert mgr.can_go_back()
+    assert !mgr.can_go_forward()
+
+    assert mgr.go_back()
+    assert mgr.active_url() == "https://blood-lang.org"
+    assert mgr.can_go_forward()
+
+    assert mgr.go_forward()
+    assert mgr.active_url() == "https://github.com/haricodes2970/BlueBlood"
+
+    assert mgr.go_back()
+    mgr.navigate_active(blue_blood.url_util.resolve_omnibox("blood://memory", .BraveSearch))
+    assert !mgr.can_go_forward()
+    assert mgr.tabs[0].nav_stack.len() == 3
+}
+
+test "anti-bloat tab discarding shrinks resident memory and wakes cleanly on focus" {
+    let mgr = blue_blood.tabs.TabManager.new()
+    mgr.navigate_active(blue_blood.url_util.resolve_omnibox("blood-lang.org/docs", .BraveSearch))
+    let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("github.com/anomalyco/blood", .BraveSearch), .Personal)
+    let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("search.brave.com", .BraveSearch), .Private)
+
+    let before_bytes = mgr.estimated_total_bytes()
+    let slept = mgr.discard_all_background()
+    assert slept == 2
+    let counts = mgr.counts()
+    assert counts.active == 1
+    assert counts.background == 0
+    assert counts.discarded == 2
+
+    let after_bytes = mgr.estimated_total_bytes()
+    assert after_bytes < before_bytes
+    assert mgr.tabs[0].page_buffer.is_empty()
+
+    assert mgr.switch_to(0)
+    assert mgr.tabs[0].status == .Active
+    assert !mgr.tabs[0].page_buffer.is_empty()
+}

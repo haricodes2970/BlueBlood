@@ -1,0 +1,556 @@
+namespace blue_blood.tabs
+
+const MAX_CLOSED_TABS: u64 = 16
+
+/// Lifecycle state of a browser tab (drives Blue Blood's anti-bloat memory discipline).
+@derive(Copy, Eq, Show)
+pub enum TabStatus {
+    Active
+    Background
+    Discarded
+}
+
+/// Tab bar placement: classic top horizontal strip or Brave-style left vertical sidebar.
+@derive(Copy, Eq, Show)
+pub enum TabStripLayout {
+    Horizontal
+    Vertical
+}
+
+/// Isolation partition for cookies, cache, and storage.
+@derive(Copy, Eq, Show)
+pub enum ContainerKind {
+    Personal
+    Work
+    Private
+}
+
+/// Single entry in a tab's Back/Forward navigation stack.
+@derive(Eq, Show)
+pub struct NavEntry {
+    pub url: str
+    pub title: str
+    pub kind: blue_blood.url_util.InputKind
+}
+
+/// Complete state of one browser tab.
+pub struct Tab {
+    pub id: u64
+    pub title: str
+    pub url: str
+    pub kind: blue_blood.url_util.InputKind
+    pub status: TabStatus
+    pub container: ContainerKind
+    pub pinned: bool
+    pub muted: bool
+    pub shields_up: bool
+    pub shields_blocked: u64
+    pub reload_count: u64
+    pub nav_stack: Vec<NavEntry>
+    pub nav_index: u64
+    pub page_buffer: str
+}
+
+/// Snapshot kept in the bounded closed-tab stack for `Ctrl+Shift+T` restore.
+pub struct ClosedTab {
+    pub title: str
+    pub url: str
+    pub kind: blue_blood.url_util.InputKind
+    pub container: ContainerKind
+    pub shields_up: bool
+    pub nav_stack: Vec<NavEntry>
+    pub nav_index: u64
+}
+
+/// Live tab-status counts for `blood://memory` telemetry.
+@derive(Copy, Eq, Show)
+pub struct TabCounts {
+    pub active: u64
+    pub background: u64
+    pub discarded: u64
+}
+
+/// Multi-tab state machine for one browser window.
+pub struct TabManager {
+    pub tabs: Vec<Tab>
+    pub closed_tabs: Vec<ClosedTab>
+    pub active_index: u64
+    pub next_id: u64
+    pub layout: TabStripLayout
+    pub home_url: str
+}
+
+pub fn TabStripLayout.toggle(layout: TabStripLayout) -> TabStripLayout {
+    match layout {
+        .Horizontal => .Vertical
+        .Vertical => .Horizontal
+    }
+}
+
+pub fn TabStripLayout.label(layout: TabStripLayout) -> str {
+    match layout {
+        .Horizontal => "Horizontal Tabs"
+        .Vertical => "Vertical Tabs"
+    }
+}
+
+pub fn ContainerKind.label(c: ContainerKind) -> str {
+    match c {
+        .Personal => "Personal"
+        .Work => "Work"
+        .Private => "Private (MemFs)"
+    }
+}
+
+pub fn ContainerKind.short_tag(c: ContainerKind) -> str {
+    match c {
+        .Personal => ""
+        .Work => "[Work] "
+        .Private => "[Priv] "
+    }
+}
+
+pub fn ContainerKind.next(c: ContainerKind) -> ContainerKind {
+    match c {
+        .Personal => .Work
+        .Work => .Private
+        .Private => .Personal
+    }
+}
+
+priv fn build_initial_buffer(resolved: blue_blood.url_util.ResolvedInput) -> str {
+    match resolved.kind {
+        .Internal { .. } => ""
+        .HttpUrl { secure } => {
+            let proto = if secure { "HTTPS (TLS)" } else { "HTTP (Cleartext)" }
+            "Ready for Phase 2 async fetch ($proto): ${resolved.url}"
+        }
+        .SearchQuery => "Ready for Phase 2 search fetch: ${resolved.url}"
+    }
+}
+
+priv fn make_tab(id: u64, move resolved: blue_blood.url_util.ResolvedInput, container: ContainerKind, status: TabStatus) -> Tab {
+    let entry = NavEntry {
+        url: resolved.url.clone()
+        title: resolved.display_title.clone()
+        kind: resolved.kind
+    }
+    let buf = if status is .Discarded {
+        ""
+    } else {
+        build_initial_buffer(resolved)
+    }
+    Tab {
+        id
+        title: resolved.display_title
+        url: resolved.url
+        kind: resolved.kind
+        status
+        container
+        pinned: false
+        muted: false
+        shields_up: true
+        shields_blocked: 0
+        reload_count: 0
+        nav_stack: [entry]
+        nav_index: 0
+        page_buffer: buf
+    }
+}
+
+/// Approximate resident bytes owned by a single tab's strings and history entries.
+pub fn Tab.estimated_bytes(t: Tab) -> u64 {
+    let base: u64 = 128 + t.title.len() + t.url.len() + t.page_buffer.len()
+    let nav_bytes: u64 = 0
+    for entry in t.nav_stack {
+        nav_bytes += 48 + entry.url.len() + entry.title.len()
+    }
+    base + nav_bytes
+}
+
+/// Create a new `TabManager` booted with a single active `blood://newtab`.
+pub fn TabManager.new() -> TabManager {
+    let initial = blue_blood.url_util.ResolvedInput {
+        url: "blood://newtab"
+        kind: .Internal { route: .NewTab }
+        display_title: "New Tab"
+    }
+    let first = make_tab(1, move initial, .Personal, .Active)
+    TabManager {
+        tabs: [first]
+        closed_tabs: []
+        active_index: 0
+        next_id: 2
+        layout: .Horizontal
+        home_url: "blood://newtab"
+    }
+}
+
+/// Borrow the currently active tab's URL without cloning.
+pub fn TabManager.active_url(mgr: TabManager) -> str {
+    if mgr.active_index < mgr.tabs.len() {
+        mgr.tabs[mgr.active_index].url.clone()
+    } else {
+        "blood://newtab"
+    }
+}
+
+/// Open a new tab, focus it immediately, and demote the previous active tab to `Background`.
+pub fn TabManager.open_tab(mut mgr: TabManager, move resolved: blue_blood.url_util.ResolvedInput, container: ContainerKind) -> u64 {
+    if mgr.active_index < mgr.tabs.len() {
+        if mgr.tabs[mgr.active_index].status is .Active {
+            mgr.tabs[mgr.active_index].status = .Background
+        }
+    }
+    let id = mgr.next_id
+    mgr.next_id += 1
+    let tab = make_tab(id, move resolved, container, .Active)
+    mgr.tabs.push(move tab)
+    mgr.active_index = mgr.tabs.len() - 1
+    id
+}
+
+/// Focus tab at `index`, waking it transparently if it was previously `Discarded`.
+pub fn TabManager.switch_to(mut mgr: TabManager, index: u64) -> bool {
+    if index >= mgr.tabs.len() {
+        return false
+    }
+    if mgr.active_index < mgr.tabs.len() && mgr.active_index != index {
+        if mgr.tabs[mgr.active_index].status is .Active {
+            mgr.tabs[mgr.active_index].status = .Background
+        }
+    }
+    mgr.active_index = index
+    let was_discarded = mgr.tabs[index].status is .Discarded
+    mgr.tabs[index].status = .Active
+    if was_discarded {
+        let snap = blue_blood.url_util.ResolvedInput {
+            url: mgr.tabs[index].url.clone()
+            kind: mgr.tabs[index].kind
+            display_title: mgr.tabs[index].title.clone()
+        }
+        mgr.tabs[index].page_buffer = build_initial_buffer(snap)
+    }
+    true
+}
+
+/// Cycle forward through open tabs (`Ctrl+Tab`).
+pub fn TabManager.next_tab(mut mgr: TabManager) {
+    let count = mgr.tabs.len()
+    if count <= 1 {
+        return
+    }
+    let target = (mgr.active_index + 1) % count
+    let _ = mgr.switch_to(target)
+}
+
+/// Cycle backward through open tabs (`Ctrl+Shift+Tab`).
+pub fn TabManager.prev_tab(mut mgr: TabManager) {
+    let count = mgr.tabs.len()
+    if count <= 1 {
+        return
+    }
+    let target = if mgr.active_index == 0 { count - 1 } else { mgr.active_index - 1 }
+    let _ = mgr.switch_to(target)
+}
+
+priv fn push_closed_bounded(mut mgr: TabManager, move rec: ClosedTab) {
+    if mgr.closed_tabs.len() >= MAX_CLOSED_TABS {
+        let trimmed: Vec<ClosedTab> = []
+        for i in 1..mgr.closed_tabs.len() {
+            trimmed.push(mgr.closed_tabs[i].clone())
+        }
+        mgr.closed_tabs = move trimmed
+    }
+    mgr.closed_tabs.push(move rec)
+}
+
+/// Close tab at `index`. Pinned tabs refuse accidental close unless `force` is true.
+/// When the last remaining tab closes, a fresh `blood://newtab` replaces it.
+pub fn TabManager.close_tab(mut mgr: TabManager, index: u64, force: bool) -> bool {
+    let count = mgr.tabs.len()
+    if index >= count {
+        return false
+    }
+    if mgr.tabs[index].pinned && !force {
+        return false
+    }
+
+    let rec = ClosedTab {
+        title: mgr.tabs[index].title.clone()
+        url: mgr.tabs[index].url.clone()
+        kind: mgr.tabs[index].kind
+        container: mgr.tabs[index].container
+        shields_up: mgr.tabs[index].shields_up
+        nav_stack: mgr.tabs[index].nav_stack.clone()
+        nav_index: mgr.tabs[index].nav_index
+    }
+    if rec.url != "blood://newtab" || rec.nav_stack.len() > 1 {
+        push_closed_bounded(mut mgr, move rec)
+    }
+
+    if count == 1 {
+        let fresh = blue_blood.url_util.ResolvedInput {
+            url: "blood://newtab"
+            kind: .Internal { route: .NewTab }
+            display_title: "New Tab"
+        }
+        let id = mgr.next_id
+        mgr.next_id += 1
+        mgr.tabs = [make_tab(id, move fresh, .Personal, .Active)]
+        mgr.active_index = 0
+        return true
+    }
+
+    let remaining: Vec<Tab> = Vec.with_capacity<Tab>(count - 1)
+    for i in 0..count {
+        if i != index {
+            remaining.push(mgr.tabs[i].clone())
+        }
+    }
+    mgr.tabs = move remaining
+
+    let new_len = mgr.tabs.len()
+    let next_active = if mgr.active_index >= new_len {
+        new_len - 1
+    } else if index < mgr.active_index {
+        mgr.active_index - 1
+    } else {
+        mgr.active_index
+    }
+    mgr.active_index = next_active
+    let _ = mgr.switch_to(next_active)
+    true
+}
+
+/// Restore the most recently closed tab (`Ctrl+Shift+T`).
+pub fn TabManager.reopen_closed(mut mgr: TabManager) -> bool {
+    let n = mgr.closed_tabs.len()
+    if n == 0 {
+        return false
+    }
+    let last = mgr.closed_tabs[n - 1].clone()
+    mgr.closed_tabs.truncate(n - 1)
+
+    if mgr.active_index < mgr.tabs.len() {
+        if mgr.tabs[mgr.active_index].status is .Active {
+            mgr.tabs[mgr.active_index].status = .Background
+        }
+    }
+
+    let id = mgr.next_id
+    mgr.next_id += 1
+    let snap = blue_blood.url_util.ResolvedInput {
+        url: last.url.clone()
+        kind: last.kind
+        display_title: last.title.clone()
+    }
+    let restored = Tab {
+        id
+        title: last.title
+        url: last.url
+        kind: last.kind
+        status: .Active
+        container: last.container
+        pinned: false
+        muted: false
+        shields_up: last.shields_up
+        shields_blocked: 0
+        reload_count: 0
+        nav_stack: last.nav_stack
+        nav_index: last.nav_index
+        page_buffer: build_initial_buffer(snap)
+    }
+    mgr.tabs.push(move restored)
+    mgr.active_index = mgr.tabs.len() - 1
+    true
+}
+
+/// Duplicate the currently active tab right after the tab list tail and focus it.
+pub fn TabManager.duplicate_active(mut mgr: TabManager) -> u64 {
+    let idx = mgr.active_index
+    let copy_url = mgr.tabs[idx].url.clone()
+    let copy_title = mgr.tabs[idx].title.clone()
+    let copy_kind = mgr.tabs[idx].kind
+    let copy_container = mgr.tabs[idx].container
+    let resolved = blue_blood.url_util.ResolvedInput {
+        url: copy_url
+        kind: copy_kind
+        display_title: copy_title
+    }
+    mgr.open_tab(move resolved, copy_container)
+}
+
+/// Navigate the active tab to `resolved`, truncating any forward history branch.
+pub fn TabManager.navigate_active(mut mgr: TabManager, move resolved: blue_blood.url_util.ResolvedInput) {
+    let idx = mgr.active_index
+    if idx >= mgr.tabs.len() {
+        return
+    }
+    let cur_nav = mgr.tabs[idx].nav_index
+    if cur_nav + 1 < mgr.tabs[idx].nav_stack.len() {
+        mgr.tabs[idx].nav_stack.truncate(cur_nav + 1)
+    }
+    let same_as_current = mgr.tabs[idx].url == resolved.url
+    if !same_as_current {
+        let entry = NavEntry {
+            url: resolved.url.clone()
+            title: resolved.display_title.clone()
+            kind: resolved.kind
+        }
+        mgr.tabs[idx].nav_stack.push(move entry)
+        mgr.tabs[idx].nav_index = mgr.tabs[idx].nav_stack.len() - 1
+    }
+    let buf = build_initial_buffer(resolved)
+    mgr.tabs[idx].url = resolved.url
+    mgr.tabs[idx].title = resolved.display_title
+    mgr.tabs[idx].kind = resolved.kind
+    mgr.tabs[idx].status = .Active
+    mgr.tabs[idx].page_buffer = buf
+}
+
+pub fn TabManager.can_go_back(mgr: TabManager) -> bool {
+    mgr.active_index < mgr.tabs.len() && mgr.tabs[mgr.active_index].nav_index > 0
+}
+
+pub fn TabManager.can_go_forward(mgr: TabManager) -> bool {
+    let idx = mgr.active_index
+    idx < mgr.tabs.len() && (mgr.tabs[idx].nav_index + 1) < mgr.tabs[idx].nav_stack.len()
+}
+
+/// Step backward in the active tab's navigation stack (`Alt+Left`).
+pub fn TabManager.go_back(mut mgr: TabManager) -> bool {
+    if !mgr.can_go_back() {
+        return false
+    }
+    let idx = mgr.active_index
+    let prev_i = mgr.tabs[idx].nav_index - 1
+    mgr.tabs[idx].nav_index = prev_i
+    let entry = mgr.tabs[idx].nav_stack[prev_i].clone()
+    let snap = blue_blood.url_util.ResolvedInput {
+        url: entry.url.clone()
+        kind: entry.kind
+        display_title: entry.title.clone()
+    }
+    mgr.tabs[idx].url = entry.url
+    mgr.tabs[idx].title = entry.title
+    mgr.tabs[idx].kind = entry.kind
+    mgr.tabs[idx].page_buffer = build_initial_buffer(snap)
+    true
+}
+
+/// Step forward in the active tab's navigation stack (`Alt+Right`).
+pub fn TabManager.go_forward(mut mgr: TabManager) -> bool {
+    if !mgr.can_go_forward() {
+        return false
+    }
+    let idx = mgr.active_index
+    let next_i = mgr.tabs[idx].nav_index + 1
+    mgr.tabs[idx].nav_index = next_i
+    let entry = mgr.tabs[idx].nav_stack[next_i].clone()
+    let snap = blue_blood.url_util.ResolvedInput {
+        url: entry.url.clone()
+        kind: entry.kind
+        display_title: entry.title.clone()
+    }
+    mgr.tabs[idx].url = entry.url
+    mgr.tabs[idx].title = entry.title
+    mgr.tabs[idx].kind = entry.kind
+    mgr.tabs[idx].page_buffer = build_initial_buffer(snap)
+    true
+}
+
+/// Navigate active tab to configured `home_url` (`Alt+Home`).
+pub fn TabManager.go_home(mut mgr: TabManager, engine: blue_blood.url_util.SearchEngine) {
+    let resolved = blue_blood.url_util.resolve_omnibox(mgr.home_url, engine)
+    mgr.navigate_active(move resolved)
+}
+
+/// Reload the active tab (`Ctrl+R`).
+pub fn TabManager.reload_active(mut mgr: TabManager) {
+    let idx = mgr.active_index
+    if idx < mgr.tabs.len() {
+        mgr.tabs[idx].reload_count += 1
+        let snap = blue_blood.url_util.ResolvedInput {
+            url: mgr.tabs[idx].url.clone()
+            kind: mgr.tabs[idx].kind
+            display_title: mgr.tabs[idx].title.clone()
+        }
+        mgr.tabs[idx].page_buffer = build_initial_buffer(snap)
+    }
+}
+
+pub fn TabManager.toggle_pin_active(mut mgr: TabManager) {
+    let idx = mgr.active_index
+    if idx < mgr.tabs.len() {
+        mgr.tabs[idx].pinned = !mgr.tabs[idx].pinned
+    }
+}
+
+pub fn TabManager.toggle_mute_active(mut mgr: TabManager) {
+    let idx = mgr.active_index
+    if idx < mgr.tabs.len() {
+        mgr.tabs[idx].muted = !mgr.tabs[idx].muted
+    }
+}
+
+pub fn TabManager.toggle_shields_active(mut mgr: TabManager) {
+    let idx = mgr.active_index
+    if idx < mgr.tabs.len() {
+        mgr.tabs[idx].shields_up = !mgr.tabs[idx].shields_up
+    }
+}
+
+pub fn TabManager.toggle_strip_layout(mut mgr: TabManager) {
+    mgr.layout = mgr.layout.toggle()
+}
+
+/// Discard a background tab's page buffer to reclaim memory while keeping URL & history intact.
+pub fn TabManager.discard_tab(mut mgr: TabManager, index: u64) -> bool {
+    if index >= mgr.tabs.len() || index == mgr.active_index {
+        return false
+    }
+    if mgr.tabs[index].status is .Discarded {
+        return false
+    }
+    mgr.tabs[index].page_buffer = ""
+    mgr.tabs[index].status = .Discarded
+    true
+}
+
+/// Discard all currently unfocused background tabs; returns count of newly slept tabs.
+pub fn TabManager.discard_all_background(mut mgr: TabManager) -> u64 {
+    let slept: u64 = 0
+    for i in 0..mgr.tabs.len() {
+        if i != mgr.active_index && !(mgr.tabs[i].status is .Discarded) {
+            mgr.tabs[i].page_buffer = ""
+            mgr.tabs[i].status = .Discarded
+            slept += 1
+        }
+    }
+    slept
+}
+
+/// Sum estimated resident bytes across all open tabs.
+pub fn TabManager.estimated_total_bytes(mgr: TabManager) -> u64 {
+    let sum: u64 = 0
+    for t in mgr.tabs {
+        sum += t.estimated_bytes()
+    }
+    sum
+}
+
+/// Count open tabs by `Active`, `Background`, and `Discarded` states.
+pub fn TabManager.counts(mgr: TabManager) -> TabCounts {
+    let active: u64 = 0
+    let background: u64 = 0
+    let discarded: u64 = 0
+    for t in mgr.tabs {
+        match t.status {
+            .Active => active += 1
+            .Background => background += 1
+            .Discarded => discarded += 1
+        }
+    }
+    TabCounts { active, background, discarded }
+}

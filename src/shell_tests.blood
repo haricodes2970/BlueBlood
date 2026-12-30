@@ -1,0 +1,98 @@
+namespace blue_blood.shell_tests
+
+priv fn apply_msg(mut s: blue_blood.shell.BrowserState, move msg: blue_blood.msg.Msg) -> bool {
+    let cmds = ui.Cmds.new<blue_blood.msg.Msg>()
+    blue_blood.shell.on(mut s, move msg, mut cmds)
+    !cmds.is_empty()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn assert_zero_alloc_telemetry(mgr: blue_blood.tabs.TabManager) -> u64 {
+    let c = mgr.counts()
+    let bytes = mgr.estimated_total_bytes()
+    c.active + c.background + c.discarded + bytes
+}
+
+test "shell reducer drives omnibox, tabs, bookmarks, containers, shields, and quit" {
+    let s = blue_blood.shell.BrowserState.new()
+    assert s.tabs.tabs.len() == 1
+    assert s.omnibox_text == "blood://newtab"
+
+    let _ = apply_msg(mut s, .OmniboxEdited { text: "blood-lang.org" })
+    let _ = apply_msg(mut s, .SubmitOmnibox)
+    assert s.tabs.active_url() == "https://blood-lang.org"
+    assert s.omnibox_text == "https://blood-lang.org"
+
+    assert s.is_active_bookmarked()
+    let _ = apply_msg(mut s, .ToggleBookmarkActive)
+    assert !s.is_active_bookmarked()
+    let _ = apply_msg(mut s, .ToggleBookmarkActive)
+    assert s.is_active_bookmarked()
+
+    let _ = apply_msg(mut s, .NewTabInContainer { container: .Private })
+    assert s.tabs.tabs.len() == 2
+    assert s.tabs.tabs[1].container == .Private
+
+    let _ = apply_msg(mut s, .QuickNavigate { raw: "rust vs blood zero gc" })
+    assert s.tabs.tabs[1].kind == .SearchQuery
+
+    let _ = apply_msg(mut s, .DuplicateActiveTab)
+    assert s.tabs.tabs.len() == 3
+
+    let _ = apply_msg(mut s, .DiscardAllBackground)
+    assert s.tabs.counts().discarded == 2
+
+    let _ = apply_msg(mut s, .CloseActiveTab)
+    assert s.tabs.tabs.len() == 2
+    let _ = apply_msg(mut s, .ReopenClosedTab)
+    assert s.tabs.tabs.len() == 3
+
+    let _ = apply_msg(mut s, .CycleSearchEngine)
+    assert s.search_engine == .DuckDuckGo
+    let _ = apply_msg(mut s, .ToggleStripLayout)
+    assert s.tabs.layout == .Vertical
+    let _ = apply_msg(mut s, .ToggleShieldsActive)
+    assert !s.tabs.tabs[s.tabs.active_index].shields_up
+
+    let metric = assert_zero_alloc_telemetry(s.tabs)
+    assert metric > 0
+
+    let emitted_quit = apply_msg(mut s, .QuitApp)
+    assert emitted_quit
+}
+
+test "headless 1280x820 UI scene lays out quads, text runs, and hit targets across all routes" {
+    let scene = ui.Scene.open<blue_blood.msg.Msg>(512, 1280.0, 820.0)
+    defer scene.close()
+    let fake = ui.FakeShell {}
+    let s = blue_blood.shell.BrowserState.new()
+
+    let routes: Vec<str> = [
+        "blood://newtab"
+        "blood://memory"
+        "blood://shields"
+        "blood://history"
+        "blood://bookmarks"
+        "blood://shortcuts"
+        "blood://downloads"
+        "blood://about"
+        "https://github.com/haricodes2970/BlueBlood"
+    ]
+
+    for route in routes {
+        let _ = apply_msg(mut s, .QuickNavigate { raw: route.clone() })
+        scene.invalidate()
+        let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+        assert fake.presented > 0
+        assert fake.quads > 4
+        assert fake.runs > 4
+        assert fake.hits > 4
+    }
+
+    let _ = apply_msg(mut s, .ToggleStripLayout)
+    let _ = apply_msg(mut s, .ToggleTheme)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+    assert fake.quads > 4
+    assert fake.hits > 4
+}

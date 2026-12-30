@@ -1,0 +1,41 @@
+namespace blue_blood.msg
+
+/// Bookmark item displayed in the Bookmark Bar and `blood://bookmarks`.
+@derive(Eq, Show)
+pub struct BookmarkItem {
+    pub title: str
+    pub url: str
+}
+
+/// Unidirectional UI message protocol for Blue Blood's native Linux shell.
+@derive(Eq, Show)
+pub enum Msg {
+    NewTab
+    NewTabInContainer { container: blue_blood.tabs.ContainerKind }
+    SwitchTab { index: u64 }
+    CloseTab { index: u64 }
+    CloseActiveTab
+    ReopenClosedTab
+    DuplicateActiveTab
+    NextTab
+    PrevTab
+    TogglePinActive
+    ToggleMuteActive
+    ToggleStripLayout
+    DiscardTab { index: u64 }
+    DiscardAllBackground
+    OmniboxEdited { text: str }
+    SubmitOmnibox
+    QuickNavigate { raw: str }
+    GoBack
+    GoForward
+    ReloadActive
+    GoHome
+    CycleSearchEngine
+    CycleNewTabContainer
+    ToggleShieldsActive
+    ToggleBookmarkBar
+    ToggleBookmarkActive
+    ToggleTheme
+    QuitApp
+}

@@ -1,0 +1,411 @@
+namespace blue_blood.webui
+
+priv fn draw_speed_dial_row(mut v: ui.View<blue_blood.msg.Msg>, theme: ui.tokens.Theme) {
+    v.row("speed_dial_1", ui.Box { gap: 10.0 }) { mut v =>
+        ui.kit.button(
+            mut v,
+            "sd_blood",
+            "Blood Language (blood-lang.org)",
+            ui.kit.ButtonStyle { kind: .Primary, size: .Md },
+            theme,
+            .QuickNavigate { raw: "https://blood-lang.org" },
+        )
+        ui.kit.button(
+            mut v,
+            "sd_repo",
+            "BlueBlood GitHub Repo",
+            ui.kit.ButtonStyle { kind: .Secondary, size: .Md },
+            theme,
+            .QuickNavigate { raw: "https://github.com/haricodes2970/BlueBlood" },
+        )
+        ui.kit.button(
+            mut v,
+            "sd_compiler",
+            "anomalyco/blood Source",
+            ui.kit.ButtonStyle { kind: .Secondary, size: .Md },
+            theme,
+            .QuickNavigate { raw: "https://github.com/anomalyco/blood" },
+        )
+    }
+    v.row("speed_dial_2", ui.Box { gap: 10.0 }) { mut v =>
+        ui.kit.button(
+            mut v,
+            "sd_mem",
+            "blood://memory (Live RAM Profiler)",
+            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
+            theme,
+            .QuickNavigate { raw: "blood://memory" },
+        )
+        ui.kit.button(
+            mut v,
+            "sd_shields",
+            "blood://shields (Privacy Engine)",
+            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
+            theme,
+            .QuickNavigate { raw: "blood://shields" },
+        )
+        ui.kit.button(
+            mut v,
+            "sd_keys",
+            "blood://shortcuts (Hotkeys)",
+            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
+            theme,
+            .QuickNavigate { raw: "blood://shortcuts" },
+        )
+        ui.kit.button(
+            mut v,
+            "sd_work",
+            "+ Open Work Container Tab",
+            ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+            theme,
+            .NewTabInContainer { container: .Work },
+        )
+        ui.kit.button(
+            mut v,
+            "sd_priv",
+            "+ Open Private (MemFs) Tab",
+            ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+            theme,
+            .NewTabInContainer { container: .Private },
+        )
+    }
+}
+
+priv fn draw_newtab(
+    tabs: blue_blood.tabs.TabManager,
+    engine: blue_blood.url_util.SearchEngine,
+    theme: ui.tokens.Theme,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    let counts = tabs.counts()
+    let total_bytes = tabs.estimated_total_bytes()
+    ui.kit.card_titled(
+        mut v,
+        "ntp_hero",
+        "Blue Blood Browser - Zero-GC Linux Edition",
+        "Built in Blood 0.0.27 | Zero V8 WebUI Bloat | Default Search: ${engine.label()}",
+        .Elevated,
+        theme,
+    ) { mut v =>
+        v.col("ntp_hero_body", ui.Box { gap: 12.0 }) { mut v =>
+            v.row("ntp_badges", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                ui.kit.badge(mut v, "b_active", "Active Tabs: ${counts.active}", .Accent, theme)
+                ui.kit.badge(mut v, "b_bg", "Background: ${counts.background}", .Neutral, theme)
+                ui.kit.badge(mut v, "b_slept", "Slept (<1 KB): ${counts.discarded}", .Ok, theme)
+                ui.kit.badge(mut v, "b_bytes", "Tab State Payload: $total_bytes B", .Link, theme)
+            }
+            v.label("Quick Launch & Internal Diagnostics:")
+            draw_speed_dial_row(mut v, theme)
+        }
+    }
+}
+
+priv fn draw_memory_page(
+    tabs: blue_blood.tabs.TabManager,
+    theme: ui.tokens.Theme,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    let counts = tabs.counts()
+    let total_bytes = tabs.estimated_total_bytes()
+    ui.kit.card_titled(
+        mut v,
+        "mem_header",
+        "blood://memory - Live Anti-Bloat Tab Profiler",
+        "Brave baseline: 700-800 MB/tab | Blue Blood target: <25 MB shell, <1 MB slept tab",
+        .Elevated,
+        theme,
+    ) { mut v =>
+        v.col("mem_summary", ui.Box { gap: 10.0 }) { mut v =>
+            v.row("mem_actions", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                ui.kit.badge(mut v, "m_tot", "Total Tab State: $total_bytes B", .Accent, theme)
+                ui.kit.badge(mut v, "m_act", "Active: ${counts.active}", .Ok, theme)
+                ui.kit.badge(mut v, "m_bg", "Background: ${counts.background}", .Warn, theme)
+                ui.kit.badge(mut v, "m_dis", "Discarded: ${counts.discarded}", .Neutral, theme)
+                ui.kit.button(
+                    mut v,
+                    "sleep_all_btn",
+                    "Sleep All Background Tabs Now",
+                    ui.kit.ButtonStyle { kind: .Primary, size: .Sm },
+                    theme,
+                    .DiscardAllBackground,
+                )
+            }
+            for i in 0..tabs.tabs.len() {
+                let t_bytes = tabs.tabs[i].estimated_bytes()
+                let status_str = match tabs.tabs[i].status {
+                    .Active => "ACTIVE"
+                    .Background => "BACKGROUND"
+                    .Discarded => "SLEPT (0 B page buffer)"
+                }
+                let row_key = "mem_tab_$i"
+                v.row(row_key, ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                    v.label("#${tabs.tabs[i].id} [${tabs.tabs[i].container.label()}] ${tabs.tabs[i].title} (${tabs.tabs[i].url}) - $status_str - $t_bytes B")
+                    if tabs.tabs[i].status is .Background {
+                        ui.kit.button(
+                            mut v,
+                            "sleep_row_$i",
+                            "Sleep Tab",
+                            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
+                            theme,
+                            .DiscardTab { index: i },
+                        )
+                    } else if tabs.tabs[i].status is .Discarded {
+                        ui.kit.button(
+                            mut v,
+                            "wake_row_$i",
+                            "Wake Tab",
+                            ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+                            theme,
+                            .SwitchTab { index: i },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_shields_page(
+    active_tab: blue_blood.tabs.Tab,
+    theme: ui.tokens.Theme,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    let state_word = if active_tab.shields_up { "ENABLED" } else { "DISABLED" }
+    ui.kit.card_titled(
+        mut v,
+        "shields_card",
+        "blood://shields - Pre-Socket Privacy & Ad-Block Architecture",
+        "Current Tab Shields: $state_word | Blocked Subresources: ${active_tab.shields_blocked}",
+        .Elevated,
+        theme,
+    ) { mut v =>
+        v.col("shields_list", ui.Box { gap: 8.0 }) { mut v =>
+            v.label("1. Pre-Socket Filter Gate (Phase 2): Bloom Sketch + Radix Trie blocks trackers before DNS/TLS connect.")
+            v.label("2. URL Query Sanitizer (Phase 2): Strips utm_*, fbclid, gclid, mc_eid, and msclkid parameters.")
+            v.label("3. HTTPS-First Omnibox (Active Now): Bare domains automatically upgrade to https://.")
+            v.label("4. Container Partitioning (Active Now): Personal, Work, and Private (MemFs) tab isolation.")
+            ui.kit.button(
+                mut v,
+                "shields_toggle_page_btn",
+                if active_tab.shields_up { "Disable Shields for Active Tab" } else { "Enable Shields for Active Tab" },
+                ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
+                theme,
+                .ToggleShieldsActive,
+            )
+        }
+    }
+}
+
+priv fn draw_history_page(
+    active_tab: blue_blood.tabs.Tab,
+    closed_count: u64,
+    theme: ui.tokens.Theme,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    ui.kit.card_titled(
+        mut v,
+        "hist_card",
+        "blood://history - Active Tab Navigation Stack",
+        "Entries in stack: ${active_tab.nav_stack.len()} | Current cursor: ${active_tab.nav_index} | Recently closed tabs: $closed_count",
+        .Elevated,
+        theme,
+    ) { mut v =>
+        v.col("hist_items", ui.Box { gap: 6.0 }) { mut v =>
+            for i in 0..active_tab.nav_stack.len() {
+                let marker = if i == active_tab.nav_index { "-> [CURRENT]" } else { "   " }
+                let entry_url = active_tab.nav_stack[i].url.clone()
+                v.row("hist_row_$i", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.label("$marker #$i: ${active_tab.nav_stack[i].title} (${active_tab.nav_stack[i].url})")
+                    ui.kit.button(
+                        mut v,
+                        "hist_go_$i",
+                        "Visit",
+                        ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+                        theme,
+                        .QuickNavigate { raw: entry_url },
+                    )
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_bookmarks_page(
+    bookmarks: [blue_blood.msg.BookmarkItem],
+    theme: ui.tokens.Theme,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    ui.kit.card_titled(
+        mut v,
+        "bm_card",
+        "blood://bookmarks - Saved Bookmarks",
+        "Total saved bookmarks: ${bookmarks.len()} (Press Ctrl+D or click Star on any page to toggle)",
+        .Elevated,
+        theme,
+    ) { mut v =>
+        v.col("bm_rows", ui.Box { gap: 8.0 }) { mut v =>
+            for i in 0..bookmarks.len() {
+                let target = bookmarks[i].url.clone()
+                v.row("bm_page_row_$i", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                    v.label("${bookmarks[i].title} - ${bookmarks[i].url}")
+                    ui.kit.button(
+                        mut v,
+                        "bm_open_$i",
+                        "Open",
+                        ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
+                        theme,
+                        .QuickNavigate { raw: target },
+                    )
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_shortcuts_page(theme: ui.tokens.Theme, mut v: ui.View<blue_blood.msg.Msg>) {
+    ui.kit.card_titled(
+        mut v,
+        "keys_card",
+        "blood://shortcuts - Native Linux Keyboard Shortcuts",
+        "Zero-latency key bindings wired directly into pkg/ui View.key",
+        .Elevated,
+        theme,
+    ) { mut v =>
+        v.col("keys_rows", ui.Box { gap: 8.0 }) { mut v =>
+            v.row("kr_1", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                ui.kit.kbd(mut v, "k_ct", "Ctrl+T", theme)
+                v.label("Open New Tab")
+                ui.kit.kbd(mut v, "k_cw", "Ctrl+W", theme)
+                v.label("Close Active Tab")
+                ui.kit.kbd(mut v, "k_cst", "Ctrl+Shift+T", theme)
+                v.label("Reopen Closed Tab")
+            }
+            v.row("kr_2", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                ui.kit.kbd(mut v, "k_cr", "Ctrl+R", theme)
+                v.label("Reload Active Tab")
+                ui.kit.kbd(mut v, "k_cd", "Ctrl+D", theme)
+                v.label("Bookmark Active Page")
+                ui.kit.kbd(mut v, "k_cb", "Ctrl+B", theme)
+                v.label("Toggle Bookmark Bar")
+            }
+            v.row("kr_3", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                ui.kit.kbd(mut v, "k_al", "Alt+Left", theme)
+                v.label("Go Back")
+                ui.kit.kbd(mut v, "k_ar", "Alt+Right", theme)
+                v.label("Go Forward")
+                ui.kit.kbd(mut v, "k_ah", "Alt+Home", theme)
+                v.label("Go Home")
+            }
+        }
+    }
+}
+
+priv fn draw_about_or_downloads(
+    route: blue_blood.url_util.InternalRoute,
+    theme: ui.tokens.Theme,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    let heading = if route is .Downloads {
+        "blood://downloads - Download Manager"
+    } else {
+        "blood://about - Blue Blood Architecture"
+    }
+    let sub = if route is .Downloads {
+        "Streaming SHA-256 verified downloads wire in Phase 6 (bsqlite + ui.desktop)."
+    } else {
+        "Blue Blood v0.1.0 (Phase 1 Shell) | Blood 0.0.27 | Linux x86_64 Native pkg/ui | Zero-GC"
+    }
+    ui.kit.card_titled(mut v, "about_card", heading, sub, .Elevated, theme) { mut v =>
+        v.col("about_body", ui.Box { gap: 6.0 }) { mut v =>
+            v.label("Maintainer Agent: Rakta (/rakta)")
+            v.label("Repository: https://github.com/haricodes2970/BlueBlood")
+            v.label("Cut Bloat: 19 Brave non-browser modules excluded (Wallet, BAT Ads, Leo AI, News, IPFS, P3A).")
+        }
+    }
+}
+
+priv fn draw_external_viewport(
+    active_tab: blue_blood.tabs.Tab,
+    engine: blue_blood.url_util.SearchEngine,
+    theme: ui.tokens.Theme,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    let host = blue_blood.url_util.extract_host(active_tab.url)
+    let proto_label = match active_tab.kind {
+        .HttpUrl { secure } => if secure { "HTTPS Encrypted Target" } else { "HTTP Cleartext Target" }
+        .SearchQuery => "Search Query (${engine.label()})"
+        .Internal { .. } => "Internal Route"
+    }
+    ui.kit.card_titled(
+        mut v,
+        "ext_viewport",
+        active_tab.title,
+        "$proto_label | Host: $host | Container: ${active_tab.container.label()} | Reloads: ${active_tab.reload_count}",
+        .Elevated,
+        theme,
+    ) { mut v =>
+        v.col("ext_body", ui.Box { gap: 10.0 }) { mut v =>
+            v.row("ext_badges", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                ui.kit.badge(
+                    mut v,
+                    "ext_sh",
+                    if active_tab.shields_up { "Shields UP" } else { "Shields DOWN" },
+                    if active_tab.shields_up { .Ok } else { .Warn },
+                    theme,
+                )
+                ui.kit.badge(mut v, "ext_cont", active_tab.container.label(), .Accent, theme)
+                ui.kit.badge(mut v, "ext_ram", "${active_tab.estimated_bytes()} B resident", .Neutral, theme)
+            }
+            v.label("Resolved Target URL: ${active_tab.url}")
+            v.label(active_tab.page_buffer)
+            v.row("ext_nav_helpers", ui.Box { gap: 8.0 }) { mut v =>
+                ui.kit.button(
+                    mut v,
+                    "ext_back_home",
+                    "Return to blood://newtab",
+                    ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
+                    theme,
+                    .GoHome,
+                )
+                ui.kit.button(
+                    mut v,
+                    "ext_open_mem",
+                    "Inspect in blood://memory",
+                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+                    theme,
+                    .QuickNavigate { raw: "blood://memory" },
+                )
+            }
+        }
+    }
+}
+
+/// Render the active tab's content pane (either zero-JS `blood://` native page or external target card).
+pub fn draw_viewport(
+    tabs: blue_blood.tabs.TabManager,
+    bookmarks: [blue_blood.msg.BookmarkItem],
+    engine: blue_blood.url_util.SearchEngine,
+    theme: ui.tokens.Theme,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    if tabs.active_index >= tabs.tabs.len() {
+        return
+    }
+    let idx = tabs.active_index
+    match tabs.tabs[idx].kind {
+        .Internal { route } => {
+            match route {
+                .NewTab => draw_newtab(tabs, engine, theme, mut v)
+                .Memory => draw_memory_page(tabs, theme, mut v)
+                .Shields => draw_shields_page(tabs.tabs[idx], theme, mut v)
+                .History => draw_history_page(tabs.tabs[idx], tabs.closed_tabs.len(), theme, mut v)
+                .Bookmarks => draw_bookmarks_page(bookmarks, theme, mut v)
+                .Shortcuts => draw_shortcuts_page(theme, mut v)
+                .Downloads | .About | .Unknown => draw_about_or_downloads(route, theme, mut v)
+            }
+        }
+        .HttpUrl { .. } | .SearchQuery => {
+            draw_external_viewport(tabs.tabs[idx], engine, theme, mut v)
+        }
+    }
+}
