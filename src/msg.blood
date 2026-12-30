@@ -59,6 +59,8 @@ pub enum Msg {
     ToggleBookmarkActive
     ExportBookmarksJson
     WipeAllHistory
+    SavePageDownload
+    SaveSessionNow
     ToggleReadingListActive
     ToggleSplitView
     SwapSplitPanes

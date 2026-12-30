@@ -441,22 +441,67 @@ priv fn draw_shortcuts_page(theme: ui.tokens.Theme, mut v: ui.View<blue_blood.ms
     }
 }
 
-priv fn draw_about_or_downloads(
-    route: blue_blood.url_util.InternalRoute,
+priv fn draw_downloads_page(
+    downloads: [blue_blood.storage.downloads.DownloadRecord],
     theme: ui.tokens.Theme,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
-    let heading = if route is .Downloads {
-        "blood://downloads - Download Manager"
-    } else {
-        "blood://about - Blue Blood Architecture"
+    ui.kit.card_titled(
+        mut v,
+        "dl_card",
+        "blood://downloads - SHA-256 Verified Download Manager",
+        "Recorded downloads: ${downloads.len()} (Private MemFs downloads never log to SQLite)",
+        .Elevated,
+        theme,
+    ) { mut v =>
+        v.col("dl_body", ui.Box { gap: 8.0 }) { mut v =>
+            v.row("dl_actions", ui.Box { gap: 8.0 }) { mut v =>
+                ui.kit.button(
+                    mut v,
+                    "dl_snap_btn",
+                    "Save Active Snapshot (SHA-256)",
+                    ui.kit.ButtonStyle { kind: .Primary, size: .Sm },
+                    theme,
+                    .SavePageDownload,
+                )
+                ui.kit.button(
+                    mut v,
+                    "dl_sess_btn",
+                    "Checkpoint Session to SQLite",
+                    ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
+                    theme,
+                    .SaveSessionNow,
+                )
+            }
+            if downloads.is_empty() {
+                v.label("No downloads yet. Click 'Save Active Snapshot (SHA-256)' to test verified writing.")
+            } else {
+                for i in 0..downloads.len() {
+                    let st = downloads[i].status.label()
+                    let short_hash = if downloads[i].sha256_hex.len() > 16 {
+                        downloads[i].sha256_hex[0..16].clone()
+                    } else {
+                        downloads[i].sha256_hex.clone()
+                    }
+                    v.label("${downloads[i].filename} (${downloads[i].total_bytes} B) | $st | sha256:$short_hash... | ${downloads[i].dest_path}")
+                }
+            }
+        }
     }
-    let sub = if route is .Downloads {
-        "Streaming SHA-256 verified downloads wire in Phase 6 (bsqlite + ui.desktop)."
-    } else {
-        "Blue Blood v0.5.0 (Phase 5 Auto-Sleep Tabs, Multi-Account Containers, Split View & Side Panel) | Blood 0.0.27 | Linux x86_64 Native pkg/ui | Zero-GC"
-    }
-    ui.kit.card_titled(mut v, "about_card", heading, sub, .Elevated, theme) { mut v =>
+}
+
+priv fn draw_about_page(
+    theme: ui.tokens.Theme,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    ui.kit.card_titled(
+        mut v,
+        "about_card",
+        "blood://about - Blue Blood Architecture",
+        "Blue Blood v0.6.0 (Phase 6 SQLite WAL Persistence, SHA-256 Downloads & Vault) | Blood 0.0.27 | Linux x86_64 Native pkg/ui | Zero-GC",
+        .Elevated,
+        theme,
+    ) { mut v =>
         v.col("about_body", ui.Box { gap: 6.0 }) { mut v =>
             v.label("Maintainer Agent: Rakta (/rakta)")
             v.label("Repository: https://github.com/haricodes2970/BlueBlood")
@@ -796,6 +841,7 @@ pub fn draw_viewport(
     find_state: blue_blood.find.FindState,
     bookmarks: [blue_blood.msg.BookmarkItem],
     persistent_history: [blue_blood.storage.history.HistoryRecord],
+    downloads: [blue_blood.storage.downloads.DownloadRecord],
     engine: blue_blood.url_util.SearchEngine,
     theme: ui.tokens.Theme,
     mut v: ui.View<blue_blood.msg.Msg>,
@@ -813,7 +859,8 @@ pub fn draw_viewport(
                 .History => draw_history_page(tabs.tabs[idx], tabs.closed_tabs.len(), persistent_history, theme, mut v)
                 .Bookmarks => draw_bookmarks_page(bookmarks, theme, mut v)
                 .Shortcuts => draw_shortcuts_page(theme, mut v)
-                .Downloads | .About | .Unknown => draw_about_or_downloads(route, theme, mut v)
+                .Downloads => draw_downloads_page(downloads, theme, mut v)
+                .About | .Unknown => draw_about_page(theme, mut v)
             }
         }
         .HttpUrl { .. } | .SearchQuery => {

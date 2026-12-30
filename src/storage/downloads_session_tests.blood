@@ -1,0 +1,103 @@
+namespace blue_blood.storage.downloads_session_tests
+
+test "SHA-256 download verifier validates RFC vector, flags mismatch, and keeps Private off disk" {
+    let hello: [u8] = "hello"
+    let digest = blue_blood.storage.downloads.sha256_hex(hello)
+    assert digest == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+
+    provide { std.sys.MemFs() } {
+        let .Ok(conn) = (try blue_blood.storage.db.open_and_migrate("/mem/dl.db")) else {
+            assert false
+            return
+        }
+        let _ = try std.sys.Fs.make_dir_all("/mem/downloads")
+
+        let ok_dl = try blue_blood.storage.downloads.save_and_verify_download(
+            mut conn,
+            .Personal,
+            "hello.txt",
+            "https://blood-lang.org/hello.txt",
+            "/mem/downloads/hello.txt",
+            hello,
+            .Some(digest.clone()),
+            1000,
+        )
+        assert ok_dl is .Ok(_)
+        if ok_dl is .Ok(rec) {
+            assert rec.status == .Verified
+            assert rec.total_bytes == 5
+        }
+
+        let bad_dl = try blue_blood.storage.downloads.save_and_verify_download(
+            mut conn,
+            .Work,
+            "tampered.bin",
+            "https://work.example/tampered.bin",
+            "/mem/downloads/tampered.bin",
+            hello,
+            .Some("0000000000000000000000000000000000000000000000000000000000000000"),
+            2000,
+        )
+        if bad_dl is .Ok(rec) {
+            assert rec.status == .HashMismatch
+        }
+
+        // Private download computes SHA-256 without writing a row to SQLite!
+        let priv_dl = try blue_blood.storage.downloads.save_and_verify_download(
+            mut conn,
+            .Private,
+            "secret.pdf",
+            "https://priv.example/secret.pdf",
+            "/mem/downloads/secret.pdf",
+            hello,
+            .Some(digest),
+            3000,
+        )
+        if priv_dl is .Ok(rec) {
+            assert rec.status == .Verified
+            assert rec.dest_path == "(private-memfs)"
+        }
+
+        let listed = try blue_blood.storage.downloads.load_downloads(mut conn)
+        if listed is .Ok(rows) {
+            assert rows.len() == 2
+        }
+        conn.close()
+    }
+}
+
+test "Crash-safe session restore preserves Personal/Work/Banking tabs and excludes Private tabs" {
+    provide { std.sys.MemFs() } {
+        let mgr = blue_blood.tabs.TabManager.new()
+        mgr.navigate_active(blue_blood.url_util.resolve_omnibox("https://blood-lang.org", .BraveSearch))
+        mgr.tabs[0].pinned = true
+        mgr.tabs[0].zoom = 1.3
+        let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("https://work.example/board", .BraveSearch), .Work)
+        let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("https://bank.example/home", .BraveSearch), .Banking)
+        let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("https://private.example/otr", .BraveSearch), .Private)
+
+        let .Ok(conn1) = (try blue_blood.storage.db.open_and_migrate("/mem/sess.db")) else {
+            assert false
+            return
+        }
+        let saved = try blue_blood.storage.session.save_session(mut conn1, mgr)
+        assert saved == .Ok(3)
+        conn1.close()
+
+        let .Ok(conn2) = (try blue_blood.storage.db.open_and_migrate("/mem/sess.db")) else {
+            assert false
+            return
+        }
+        let restored = try blue_blood.storage.session.restore_session(mut conn2)
+        assert restored is .Ok(_)
+        if restored is .Ok(tabs) {
+            assert tabs.len() == 3
+            assert tabs[0].url == "https://blood-lang.org"
+            assert tabs[0].pinned
+            assert tabs[0].zoom > 1.25
+            assert tabs[1].container == .Work
+            assert tabs[2].container == .Banking
+        }
+        conn2.close()
+    }
+}

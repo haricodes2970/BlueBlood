@@ -1,0 +1,84 @@
+namespace blue_blood.storage.session
+
+/// Crash-safe persisted snapshot of one non-Private browser tab.
+@derive(Eq, Show)
+pub struct SavedTab {
+    pub url: str
+    pub title: str
+    pub container: blue_blood.tabs.ContainerKind
+    pub pinned: bool
+    pub reader_mode: bool
+    pub zoom: f32
+}
+
+priv fn container_code(c: blue_blood.tabs.ContainerKind) -> str {
+    match c {
+        .Personal => "personal"
+        .Work => "work"
+        .Banking => "banking"
+        .Shopping => "shopping"
+        .Private => "private"
+    }
+}
+
+priv fn container_from_code(code: str) -> blue_blood.tabs.ContainerKind {
+    match code {
+        "work" => .Work
+        "banking" => .Banking
+        "shopping" => .Shopping
+        _ => .Personal
+    }
+}
+
+/// Persist all non-Private open tabs atomically for crash-safe session restore.
+/// Private (`MemFs`) tabs are strictly excluded so zero Private URLs ever hit disk.
+pub fn save_session(
+    mut db: bsqlite.Database,
+    mgr: blue_blood.tabs.TabManager,
+) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec("BEGIN IMMEDIATE;")?
+    let _ = db.exec("DELETE FROM session_tabs;")?
+    let ord: i64 = 0
+    for t in mgr.tabs {
+        if !blue_blood.containers.allows_disk_persistence(t.container) {
+            continue
+        }
+        let zoom_pct = (blue_blood.layout.box_tree.clamp_zoom(t.zoom) * 100.0 + 0.5).to_i64()
+        let _ = db.exec_params(
+            "INSERT INTO session_tabs (ord, url, title, container, pinned, reader_mode, zoom_pct) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                blue_blood.storage.db.val_int(ord),
+                blue_blood.storage.db.val_text(t.url),
+                blue_blood.storage.db.val_text(t.title),
+                blue_blood.storage.db.val_text(container_code(t.container)),
+                blue_blood.storage.db.val_int(if t.pinned { 1 } else { 0 }),
+                blue_blood.storage.db.val_int(if t.reader_mode { 1 } else { 0 }),
+                blue_blood.storage.db.val_int(zoom_pct),
+            ],
+        )?
+        ord += 1
+    }
+    let _ = db.exec("COMMIT;")?
+    ord.to_u64()
+}
+
+/// Restore saved non-Private tabs ordered by original strip position.
+pub fn restore_session(
+    mut db: bsqlite.Database,
+) -> Vec<SavedTab> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query("SELECT url, title, container, pinned, reader_mode, zoom_pct FROM session_tabs ORDER BY ord ASC")?
+    let out: Vec<SavedTab> = Vec.with_capacity<SavedTab>(rs.rows.len())
+    for row in rs.rows {
+        let z_pct = blue_blood.storage.db.col_i64(row, 5)
+        let z = blue_blood.layout.box_tree.clamp_zoom(if z_pct <= 0 { 1.0 } else { z_pct.to_f32() / 100.0 })
+        out.push(SavedTab {
+            url: blue_blood.storage.db.col_str(row, 0)
+            title: blue_blood.storage.db.col_str(row, 1)
+            container: container_from_code(blue_blood.storage.db.col_str(row, 2))
+            pinned: blue_blood.storage.db.col_i64(row, 3) != 0
+            reader_mode: blue_blood.storage.db.col_i64(row, 4) != 0
+            zoom: z
+        })
+    }
+    out
+}

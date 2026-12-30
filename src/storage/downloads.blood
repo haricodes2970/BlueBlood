@@ -1,0 +1,174 @@
+namespace blue_blood.storage.downloads
+
+/// Single typed error surfaced by verified download persistence.
+@derive(Copy, Eq, Show)
+pub enum DownloadError {
+    Io
+    Db
+}
+
+/// Verification and completion state of a downloaded file.
+@derive(Copy, Eq, Show)
+pub enum DownloadStatus {
+    Completed
+    Verified
+    HashMismatch
+    Failed
+}
+
+pub fn DownloadStatus.label(st: DownloadStatus) -> str {
+    match st {
+        .Completed => "COMPLETED"
+        .Verified => "VERIFIED_SHA256"
+        .HashMismatch => "HASH_MISMATCH"
+        .Failed => "FAILED"
+    }
+}
+
+pub fn DownloadStatus.from_label(s: str) -> DownloadStatus {
+    match s {
+        "VERIFIED_SHA256" => .Verified
+        "HASH_MISMATCH" => .HashMismatch
+        "FAILED" => .Failed
+        _ => .Completed
+    }
+}
+
+/// Persisted download entry with cryptographic SHA-256 checksum.
+@derive(Eq, Show)
+pub struct DownloadRecord {
+    pub id: i64
+    pub filename: str
+    pub url: str
+    pub dest_path: str
+    pub total_bytes: u64
+    pub sha256_hex: str
+    pub status: DownloadStatus
+}
+
+priv fn hex_nibble(n: u8) -> u8 {
+    if n < 10u8 { '0' + n } else { 'a' + (n - 10u8) }
+}
+
+/// Encode arbitrary bytes as lowercase hexadecimal.
+pub fn bytes_to_hex(data: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(data.len() * 2)
+    for b in data {
+        out.push_byte(hex_nibble((b >> 4u8) & 0x0Fu8))
+        out.push_byte(hex_nibble(b & 0x0Fu8))
+    }
+    out.to_str() ?? ""
+}
+
+/// Compute lowercase 64-char SHA-256 digest of `data` via `std.crypto.sha256`.
+pub fn sha256_hex(data: [u8]) -> str {
+    let digest = std.crypto.sha256(data)
+    bytes_to_hex(digest)
+}
+
+priv fn eq_ascii_ci(a: str, b: str) -> bool {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    if ab.len() != bb.len() {
+        return false
+    }
+    for i in 0..ab.len() {
+        let ca = if ab[i] >= 'A' && ab[i] <= 'Z' { ab[i] + 32u8 } else { ab[i] }
+        let cb = if bb[i] >= 'A' && bb[i] <= 'Z' { bb[i] + 32u8 } else { bb[i] }
+        if ca != cb {
+            return false
+        }
+    }
+    true
+}
+
+/// Stream-write `payload` to `dest_path`, compute & verify SHA-256, and record in SQLite.
+/// Private (`MemFs`) containers skip SQLite persistence and host disk writes.
+pub fn save_and_verify_download(
+    mut db: bsqlite.Database,
+    container: blue_blood.tabs.ContainerKind,
+    filename: str,
+    url: str,
+    dest_path: str,
+    payload: [u8],
+    expected_sha256: Option<str>,
+    now_ms: i64,
+) -> DownloadRecord needs { std.sys.Fs } fails { DownloadError } {
+    let digest = sha256_hex(payload)
+    let status: DownloadStatus = match expected_sha256 {
+        .Some(exp) => {
+            if eq_ascii_ci(digest, exp.trim()) {
+                .Verified
+            } else {
+                .HashMismatch
+            }
+        }
+        .None => .Completed
+    }
+    if !blue_blood.containers.allows_disk_persistence(container) {
+        return DownloadRecord {
+            id: 0
+            filename: filename.clone()
+            url: url.clone()
+            dest_path: "(private-memfs)"
+            total_bytes: payload.len()
+            sha256_hex: digest
+            status
+        }
+    }
+    match (try std.sys.Fs.write(dest_path, payload.to_vec())) {
+        .Ok(_) => ()
+        .Err(_) => fail DownloadError.Io
+    }
+    let ins = try db.exec_params(
+        "INSERT INTO downloads (filename, url, dest_path, total_bytes, sha256_hex, status, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [
+            blue_blood.storage.db.val_text(filename),
+            blue_blood.storage.db.val_text(url),
+            blue_blood.storage.db.val_text(dest_path),
+            blue_blood.storage.db.val_int(payload.len().to_i64()),
+            blue_blood.storage.db.val_text(digest),
+            blue_blood.storage.db.val_text(status.label()),
+            blue_blood.storage.db.val_int(now_ms),
+        ],
+    )
+    if ins is .Err(_) {
+        fail DownloadError.Db
+    }
+    let rs = match (try db.query("SELECT id FROM downloads ORDER BY id DESC LIMIT 1")) {
+        .Ok(r) => r
+        .Err(_) => fail DownloadError.Db
+    }
+    let row_id = if rs.rows.is_empty() { 0 } else { blue_blood.storage.db.col_i64(rs.rows[0], 0) }
+    DownloadRecord {
+        id: row_id
+        filename: filename.clone()
+        url: url.clone()
+        dest_path: dest_path.clone()
+        total_bytes: payload.len()
+        sha256_hex: digest
+        status
+    }
+}
+
+/// Load persisted download history ordered newest-first.
+pub fn load_downloads(
+    mut db: bsqlite.Database,
+) -> Vec<DownloadRecord> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query("SELECT id, filename, url, dest_path, total_bytes, sha256_hex, status FROM downloads ORDER BY id DESC LIMIT 50")?
+    let out: Vec<DownloadRecord> = Vec.with_capacity<DownloadRecord>(rs.rows.len())
+    for row in rs.rows {
+        let raw_bytes = blue_blood.storage.db.col_i64(row, 4)
+        let st_str = blue_blood.storage.db.col_str(row, 6)
+        out.push(DownloadRecord {
+            id: blue_blood.storage.db.col_i64(row, 0)
+            filename: blue_blood.storage.db.col_str(row, 1)
+            url: blue_blood.storage.db.col_str(row, 2)
+            dest_path: blue_blood.storage.db.col_str(row, 3)
+            total_bytes: if raw_bytes < 0 { 0 } else { raw_bytes.to_u64() }
+            sha256_hex: blue_blood.storage.db.col_str(row, 5)
+            status: DownloadStatus.from_label(st_str)
+        })
+    }
+    out
+}

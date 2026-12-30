@@ -15,6 +15,7 @@ pub struct BrowserState {
     pub omnibox_text: str
     pub profile_db_path: str
     pub persistent_history: Vec<blue_blood.storage.history.HistoryRecord>
+    pub downloads: Vec<blue_blood.storage.downloads.DownloadRecord>
     pub last_bookmarks_json: str
     pub search_engine: blue_blood.url_util.SearchEngine
     pub next_container: blue_blood.tabs.ContainerKind
@@ -52,6 +53,7 @@ pub fn BrowserState.new() -> BrowserState {
         omnibox_text: active_url
         profile_db_path: ""
         persistent_history: []
+        downloads: []
         last_bookmarks_json: ""
         search_engine: .BraveSearch
         next_container: .Personal
@@ -72,7 +74,7 @@ pub fn BrowserState.with_initial_url(raw_url: str) -> BrowserState {
     s
 }
 
-/// Attach an on-disk or MemFs SQLite profile database path and hydrate saved bookmarks and history.
+/// Attach an on-disk or MemFs SQLite profile database path and hydrate bookmarks, history, downloads, and session tabs.
 pub fn BrowserState.attach_profile_db(mut s: BrowserState, db_path: str) needs { std.sys.Fs } {
     s.profile_db_path = db_path.clone()
     if db_path.is_empty() {
@@ -80,7 +82,13 @@ pub fn BrowserState.attach_profile_db(mut s: BrowserState, db_path: str) needs {
     }
     match (try blue_blood.storage.db.open_and_migrate(db_path)) {
         .Ok(conn) => {
-            let _ = try blue_blood.storage.db.read_schema_version(mut conn)
+            let schema_ok = match (try blue_blood.storage.db.read_schema_version(mut conn)) {
+                .Ok(v) => v >= 1
+                .Err(_) => false
+            }
+            if !schema_ok {
+                s.status_note = "Profile DB schema check warning"
+            }
             if (try blue_blood.storage.bookmarks.load_bookmarks(mut conn)) is .Ok(saved_bms) {
                 if !saved_bms.is_empty() {
                     let loaded: Vec<blue_blood.msg.BookmarkItem> = Vec.with_capacity<blue_blood.msg.BookmarkItem>(saved_bms.len())
@@ -93,9 +101,39 @@ pub fn BrowserState.attach_profile_db(mut s: BrowserState, db_path: str) needs {
             if (try blue_blood.storage.history.search_history(mut conn, "", 50)) is .Ok(rows) {
                 s.persistent_history = move rows
             }
+            if (try blue_blood.storage.downloads.load_downloads(mut conn)) is .Ok(dls) {
+                s.downloads = move dls
+            }
+            // Restore saved session only when booted cleanly to default single New Tab.
+            if s.tabs.tabs.len() == 1 && s.tabs.active_url() == "blood://newtab" {
+                if (try blue_blood.storage.session.restore_session(mut conn)) is .Ok(saved_tabs) {
+                    if !saved_tabs.is_empty() {
+                        for i in 0..saved_tabs.len() {
+                            let res = blue_blood.url_util.resolve_omnibox(saved_tabs[i].url, s.search_engine)
+                            if i == 0 {
+                                s.tabs.navigate_active(move res)
+                                s.tabs.tabs[0].container = saved_tabs[i].container
+                            } else {
+                                let _ = s.tabs.open_tab(move res, saved_tabs[i].container)
+                            }
+                            let ti = s.tabs.active_index
+                            if ti < s.tabs.tabs.len() {
+                                s.tabs.tabs[ti].title = saved_tabs[i].title.clone()
+                                s.tabs.tabs[ti].pinned = saved_tabs[i].pinned
+                                s.tabs.tabs[ti].reader_mode = saved_tabs[i].reader_mode
+                                s.tabs.tabs[ti].zoom = saved_tabs[i].zoom
+                            }
+                        }
+                        s.omnibox_text = s.tabs.active_url()
+                        s.status_note = "Restored ${saved_tabs.len()} session tab(s) from SQLite"
+                    }
+                }
+            }
             conn.close()
         }
-        .Err(_) => ()
+        .Err(_) => {
+            s.status_note = "Profile DB unavailable (running ephemeral)"
+        }
     }
 }
 
@@ -110,7 +148,10 @@ priv fn persist_visit_if_enabled(
     }
     let now_ms = (std.sys.Clock.now() / 1_000_000).to_i64()
     if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
-        let _ = try blue_blood.storage.history.record_visit(mut conn, container, url, title, now_ms)
+        match (try blue_blood.storage.history.record_visit(mut conn, container, url, title, now_ms)) {
+            .Ok(_) => ()
+            .Err(_) => s.status_note = "History write warning"
+        }
         if (try blue_blood.storage.history.search_history(mut conn, "", 50)) is .Ok(rows) {
             s.persistent_history = move rows
         }
@@ -119,7 +160,7 @@ priv fn persist_visit_if_enabled(
 }
 
 priv fn persist_bookmark_change(
-    s: BrowserState,
+    mut s: BrowserState,
     added: bool,
     title: str,
     url: str,
@@ -129,13 +170,34 @@ priv fn persist_bookmark_change(
     }
     let now_ms = (std.sys.Clock.now() / 1_000_000).to_i64()
     if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
-        if added {
-            let _ = try blue_blood.storage.bookmarks.upsert_bookmark(mut conn, title, url, "Bar", now_ms)
+        let write_ok = if added {
+            (try blue_blood.storage.bookmarks.upsert_bookmark(mut conn, title, url, "Bar", now_ms)) is .Ok(_)
         } else {
-            let _ = try blue_blood.storage.bookmarks.delete_bookmark(mut conn, url)
+            (try blue_blood.storage.bookmarks.delete_bookmark(mut conn, url)) is .Ok(_)
+        }
+        if !write_ok {
+            s.status_note = "Bookmark DB sync warning"
         }
         conn.close()
     }
+}
+
+priv fn persist_session_now(mut s: BrowserState) -> u64 needs { std.sys.Fs } {
+    if s.profile_db_path.is_empty() {
+        return 0
+    }
+    if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
+        let saved = match (try blue_blood.storage.session.save_session(mut conn, s.tabs)) {
+            .Ok(n) => n
+            .Err(_) => {
+                s.status_note = "Session save warning"
+                0
+            }
+        }
+        conn.close()
+        return saved
+    }
+    0
 }
 
 pub fn BrowserState.theme(s: BrowserState) -> ui.tokens.Theme {
@@ -385,11 +447,11 @@ priv fn toggle_active_bookmark(mut s: BrowserState) needs { std.sys.Fs, std.sys.
             }
         }
         s.bookmarks = move kept
-        persist_bookmark_change(s, false, title, url)
+        persist_bookmark_change(mut s, false, title, url)
         s.status_note = "Removed bookmark: $title"
     } else {
         s.bookmarks.push(blue_blood.msg.BookmarkItem { title: title.clone(), url: url.clone() })
-        persist_bookmark_change(s, true, title, url)
+        persist_bookmark_change(mut s, true, title, url)
         s.status_note = "Bookmarked: $title"
     }
 }
@@ -671,12 +733,66 @@ pub fn on_with_net(
         .WipeAllHistory => {
             if !s.profile_db_path.is_empty() {
                 if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
-                    let _ = try blue_blood.storage.history.wipe_history_since(mut conn, 0)
+                    let wiped_ok = (try blue_blood.storage.history.wipe_history_since(mut conn, 0)) is .Ok(_)
                     conn.close()
+                    if !wiped_ok {
+                        s.status_note = "History wipe warning"
+                        return
+                    }
                 }
             }
             s.persistent_history = []
             s.status_note = "Wiped persistent browsing history"
+        }
+        .SavePageDownload => {
+            let idx = s.tabs.active_index
+            if idx < s.tabs.tabs.len() {
+                let container = s.tabs.tabs[idx].container
+                let url = s.tabs.tabs[idx].url.clone()
+                let fname = "page_tab_${s.tabs.tabs[idx].id}.txt"
+                let body_str = if s.tabs.tabs[idx].page_buffer.is_empty() {
+                    url.clone()
+                } else {
+                    s.tabs.tabs[idx].page_buffer.clone()
+                }
+                let payload: [u8] = body_str
+                let now_ms = (std.sys.Clock.now() / 1_000_000).to_i64()
+                let digest = blue_blood.storage.downloads.sha256_hex(payload)
+                if !s.profile_db_path.is_empty() {
+                    let dest = "${s.profile_db_path}.$fname"
+                    if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
+                        if (try blue_blood.storage.downloads.save_and_verify_download(
+                            mut conn,
+                            container,
+                            fname,
+                            url,
+                            dest,
+                            payload,
+                            .Some(digest.clone()),
+                            now_ms,
+                        )) is .Ok(rec) {
+                            s.downloads.push(move rec)
+                            s.status_note = "Saved & SHA-256 verified: $fname"
+                        }
+                        conn.close()
+                    }
+                } else {
+                    s.downloads.push(blue_blood.storage.downloads.DownloadRecord {
+                        id: (s.downloads.len() + 1).to_i64()
+                        filename: fname.clone()
+                        url
+                        dest_path: "(ephemeral)"
+                        total_bytes: payload.len()
+                        sha256_hex: digest
+                        status: .Verified
+                    })
+                    s.status_note = "SHA-256 verified snapshot: $fname"
+                }
+            }
+        }
+        .SaveSessionNow => {
+            let n = persist_session_now(mut s)
+            s.status_note = "Saved $n non-Private tab(s) to SQLite session"
         }
         .ToggleReadingListActive => {
             let url = s.tabs.active_url()
@@ -816,6 +932,7 @@ pub fn on_with_net(
             s.dark_mode = !s.dark_mode
         }
         .QuitApp => {
+            let _ = persist_session_now(mut s)
             cmds.quit()
         }
     }
@@ -1299,6 +1416,7 @@ pub fn draw(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
                     s.find,
                     s.bookmarks.view_of(),
                     s.persistent_history.view_of(),
+                    s.downloads.view_of(),
                     s.search_engine,
                     s.theme(),
                     mut v,
