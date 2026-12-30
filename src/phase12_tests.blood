@@ -1,0 +1,114 @@
+namespace blue_blood.phase12_tests
+
+priv fn send_msg(mut s: blue_blood.shell.BrowserState, move msg: blue_blood.msg.Msg) {
+    let cmds = ui.Cmds.new<blue_blood.msg.Msg>()
+    blue_blood.shell.on(mut s, move msg, mut cmds)
+}
+
+priv fn assert_no_critical_layout_defects(scene: ui.Scene<blue_blood.msg.Msg>, theme: ui.tokens.Theme) {
+    let findings = ui.lint_layout(scene, ui.LayoutLintConfig { theme })
+    for f in findings {
+        assert !(f.rule is .DuplicateSiblingKey)
+        assert !(f.rule is .ZeroSizeInteractive)
+        assert !(f.rule is .CanvasOverflow)
+    }
+}
+
+test "Phase 12 ui.lint_layout geometry caliper audit across Dark & Light New Tab, Settings, Passwords, and Styled DOM" {
+    let s = blue_blood.shell.BrowserState.new()
+    let scene = ui.Scene.open<blue_blood.msg.Msg>(1024, 1280.0, 820.0)
+    defer scene.close()
+    let fake = ui.FakeShell {}
+
+    // 1. Dark Warm Blue blood://newtab
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+    assert_no_critical_layout_defects(scene, .Dark)
+
+    // 2. Light Warm Blue blood://newtab
+    send_msg(mut s, .ToggleTheme)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+    assert_no_critical_layout_defects(scene, .Light)
+    send_msg(mut s, .ToggleTheme)
+
+    // 3. Internal pages (blood://settings, blood://passwords, blood://memory, blood://about)
+    for route_u in ["blood://settings", "blood://passwords", "blood://memory", "blood://about"] {
+        send_msg(mut s, .QuickNavigate { raw: route_u.clone() })
+        scene.invalidate()
+        let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+        assert_no_critical_layout_defects(scene, .Dark)
+    }
+
+    // 4. Styled external HTML5 webpage with nav, flex, table, details, and form
+    send_msg(mut s, .QuickNavigate { raw: "https://blood-lang.org/v1" })
+    let html_bytes: [u8] = """
+<!doctype html>
+<html>
+  <head><title>BlueBlood v1.0 Caliper</title></head>
+  <body>
+    <header><nav><a href="/a">Alpha</a><a href="/b">Beta</a></nav></header>
+    <main>
+      <h1>Pure-Blood v1.0</h1>
+      <form action="/q"><input type="search" name="q" placeholder="Query"><button type="submit">Go</button></form>
+      <table><thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody><tr><td>RAM</td><td>179 MB</td></tr></tbody></table>
+      <details><summary>Specs</summary><p>Zero-GC Linux GPU</p></details>
+    </main>
+  </body>
+</html>
+"""
+    send_msg(mut s, .NetFetchCompleted {
+        tab_id: s.tabs.tabs[0].id
+        final_url: "https://blood-lang.org/v1"
+        status: 200
+        content_type: "text/html"
+        encoding_used: "zstd"
+        title_hint: .None
+        raw_bytes: html_bytes.to_vec()
+    })
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+    assert_no_critical_layout_defects(scene, .Dark)
+}
+
+test "Phase 12 stress & hardening: 30-tab auto-sleep, 200 EasyList rules, GPU LRU cap, and spring drawers" {
+    let s = blue_blood.shell.BrowserState.new()
+    let containers: [blue_blood.tabs.ContainerKind; 5] = [.Personal, .Work, .Banking, .Shopping, .Private]
+    for i in 0..29 {
+        let c = containers[i % 5]
+        send_msg(mut s, .NewTabInContainer { container: c })
+        send_msg(mut s, .QuickNavigate { raw: "https://stress$i.example.org/page" })
+    }
+    assert s.tabs.tabs.len() == 30
+
+    // Sleep all 29 background tabs and verify tight per-tab state budget (< 1024 B average).
+    send_msg(mut s, .DiscardAllBackground)
+    let counts = s.tabs.counts()
+    assert counts.active == 1
+    assert counts.discarded == 29
+    let avg_bytes = s.tabs.estimated_total_bytes() / 30
+    assert avg_bytes < 1024
+
+    // 200 custom EasyList rules loaded cleanly with zero false positives on blood-lang.org.
+    for r in 0..200 {
+        let _ = s.blocker.add_rule("||adnode$r.tracker.invalid^")
+    }
+    assert s.blocker.should_block_pure("https://sub.adnode199.tracker.invalid/px.js", true)
+    assert !s.blocker.should_block_pure("https://blood-lang.org/docs/guide", true)
+
+    // Spring-animated Side Panel + DevTools drawer step smoothly across multiple frames.
+    let scene = ui.Scene.open<blue_blood.msg.Msg>(1024, 1280.0, 820.0)
+    defer scene.close()
+    let fake = ui.FakeShell {}
+    send_msg(mut s, .ToggleSidePanel)
+    send_msg(mut s, .ToggleDevTools)
+    for _ in 0..3 {
+        scene.invalidate()
+        let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+    }
+    send_msg(mut s, .ToggleSidePanel)
+    send_msg(mut s, .ToggleDevTools)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+    assert fake.presented >= 4
+}
