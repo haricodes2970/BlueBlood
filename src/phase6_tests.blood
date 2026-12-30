@@ -1,0 +1,96 @@
+namespace blue_blood.phase6_tests
+
+priv fn dispatch(mut s: blue_blood.shell.BrowserState, move msg: blue_blood.msg.Msg) needs { std.sys.Fs, std.sys.Clock } {
+    provide { blue_blood.net.client.NetBus.Noop } {
+        let cmds = ui.Cmds.new<blue_blood.msg.Msg>()
+        blue_blood.shell.on_with_net(mut s, move msg, mut cmds)
+    }
+}
+
+test "end-to-end Phase 6: SQLite restart restores tabs, history, bookmarks, SHA-256 downloads while Private leaves 0 bytes" {
+    provide { std.sys.MemFs(), std.sys.Clock.Fixed } {
+        let db_path = "/mem/blue_blood_restart/profile.db"
+
+        // --- SESSION 1 ---
+        let s1 = blue_blood.shell.BrowserState.new()
+        s1.attach_profile_db(db_path)
+
+        let html_bytes: [u8] = """
+<html><head><title>BlueBlood Persistent Docs</title></head>
+<body><h1>SQLite WAL Persistence</h1><p>Survives browser restart cleanly.</p></body></html>
+"""
+        dispatch(mut s1, .QuickNavigate { raw: "https://blood-lang.org/persistence" })
+        dispatch(mut s1, .NetFetchCompleted {
+            tab_id: s1.tabs.tabs[0].id
+            final_url: "https://blood-lang.org/persistence"
+            status: 200
+            content_type: "text/html"
+            encoding_used: "br"
+            title_hint: .None
+            raw_bytes: html_bytes.to_vec()
+        })
+        // Bookmark active page + save verified SHA-256 snapshot + pin tab 0.
+        dispatch(mut s1, .ToggleBookmarkActive)
+        dispatch(mut s1, .TogglePinActive)
+        dispatch(mut s1, .SavePageDownload)
+
+        // Open Work tab + Private tab (Private MUST NOT appear after restart!).
+        dispatch(mut s1, .NewTabInContainer { container: .Work })
+        dispatch(mut s1, .QuickNavigate { raw: "https://work.example/roadmap" })
+        dispatch(mut s1, .NewTabInContainer { container: .Private })
+        dispatch(mut s1, .QuickNavigate { raw: "https://private.example/top-secret" })
+        dispatch(mut s1, .NetFetchCompleted {
+            tab_id: s1.tabs.tabs[2].id
+            final_url: "https://private.example/top-secret"
+            status: 200
+            content_type: "text/html"
+            encoding_used: "zstd"
+            title_hint: .Some("Secret OTR Page")
+            raw_bytes: html_bytes.to_vec()
+        })
+
+        // Save session (same path as QuitApp).
+        dispatch(mut s1, .SaveSessionNow)
+        assert s1.downloads.len() == 1
+        assert s1.downloads[0].status == .Verified
+
+        // --- SESSION 2 (Fresh BrowserState simulating cold restart) ---
+        let s2 = blue_blood.shell.BrowserState.new()
+        s2.attach_profile_db(db_path)
+
+        // Restored 2 non-Private tabs (Personal pinned + Work), Private tab excluded!
+        assert s2.tabs.tabs.len() == 2
+        assert s2.tabs.tabs[0].url == "https://blood-lang.org/persistence"
+        assert s2.tabs.tabs[0].pinned
+        assert s2.tabs.tabs[1].url == "https://work.example/roadmap"
+        assert s2.tabs.tabs[1].container == .Work
+
+        // Restored SQLite bookmark, history (zero Private leaks!), and SHA-256 download!
+        assert s2.bookmarks.len() == 1
+        assert s2.bookmarks[0].url == "https://blood-lang.org/persistence"
+        assert s2.persistent_history.len() == 1
+        assert s2.persistent_history[0].url == "https://blood-lang.org/persistence"
+        assert s2.downloads.len() == 1
+        assert s2.downloads[0].status == .Verified
+
+        // Render blood://downloads and blood://history in headless 1280x820 UI scene.
+        let scene = ui.Scene.open<blue_blood.msg.Msg>(1024, 1280.0, 820.0)
+        defer scene.close()
+        let fake = ui.FakeShell {}
+
+        dispatch(mut s2, .QuickNavigate { raw: "blood://downloads" })
+        scene.invalidate()
+        let _ = scene.step_with(s2, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+        assert fake.presented > 0
+        assert fake.runs > 5
+
+        dispatch(mut s2, .QuickNavigate { raw: "blood://history" })
+        scene.invalidate()
+        let _ = scene.step_with(s2, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+        assert fake.presented >= 2
+
+        // Wipe history clears SQLite cleanly.
+        dispatch(mut s2, .WipeAllHistory)
+        assert s2.persistent_history.is_empty()
+    }
+}
