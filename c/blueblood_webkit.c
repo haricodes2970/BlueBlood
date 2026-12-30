@@ -638,6 +638,8 @@ int32_t bb_wk_init(
     const uint8_t *profile_ptr, size_t profile_len
 ) {
     memset(&g_host, 0, sizeof(g_host));
+    g_set_prgname("blueblood");
+    g_set_application_name("BlueBlood Browser");
     if (!gtk_init_check(NULL, NULL)) {
         return -1;
     }

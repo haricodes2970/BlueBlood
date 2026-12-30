@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bb-outer" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="52%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <linearGradient id="bb-inner" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E3A8A" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#090D16" stop-opacity="0.72"/>
+    </linearGradient>
+    <linearGradient id="bb-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#DBEAFE"/>
+      <stop offset="50%" stop-color="#93C5FD"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+  </defs>
+  <!-- Outer Warm Sapphire Faceted Shield -->
+  <polygon points="32,2.5 58,14.5 53.5,45.5 32,61.5 10.5,45.5 6,14.5" fill="url(#bb-outer)" stroke="url(#bb-rim)" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Inner Deep Twilight Facet -->
+  <polygon points="32,8.5 51.5,18.5 48,42.5 32,55 16,42.5 12.5,18.5" fill="url(#bb-inner)" stroke="#60A5FA" stroke-opacity="0.35" stroke-width="1"/>
+  <!-- Top Sapphire Highlight Facet -->
+  <polygon points="32,8.5 51.5,18.5 32,24 12.5,18.5" fill="#93C5FD" fill-opacity="0.16"/>
+  <!-- Nested BBB Monogram: Monumental Central B + Flanking Wing Bs -->
+  <text x="15.2" y="36" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-weight="700" font-size="11.5" fill="#BFDBFE">B</text>
+  <text x="48.8" y="36" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-weight="700" font-size="11.5" fill="#BFDBFE">B</text>
+  <text x="32" y="42.5" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-weight="800" font-size="28" fill="#FFFFFF">B</text>
+</svg>
