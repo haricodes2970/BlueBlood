@@ -1,0 +1,89 @@
+namespace blue_blood.net.client_tests
+
+test "brotli wire compression round-trips through decode_wire_body and enforces max_bytes" {
+    let raw_html: [u8] = "<!doctype html><html><head><title>Blue Blood Brotli Test</title></head><body>Fast!</body></html>"
+    let compressed = brotli.compress(raw_html)
+    assert compressed.len() > 0
+
+    let ok_res = blue_blood.net.client.decode_wire_body(.Some("br"), compressed.view_of(), 4096)
+    assert ok_res is .Ok(_)
+    if ok_res is .Ok((decoded, enc)) {
+        assert enc == "br"
+        assert decoded.len() == raw_html.len()
+        let title = blue_blood.net.client.extract_html_title_hint(decoded.view_of())
+        assert title == .Some("Blue Blood Brotli Test")
+    }
+
+    let capped_err = blue_blood.net.client.decode_wire_body(.Some("br"), compressed.view_of(), 16)
+    assert capped_err is .Err(_)
+}
+
+test "extract_html_title_hint handles attributes, uppercase tags, and collapses whitespace" {
+    let messy: [u8] = "<HTML><HEAD><TITLE lang='en'>\n  Blue   Blood \t Browser  \r\n</TITLE></HEAD></HTML>"
+    let extracted = blue_blood.net.client.extract_html_title_hint(messy)
+    assert extracted == .Some("Blue Blood Browser")
+
+    let missing: [u8] = "<html><body><h1>No title tag here</h1></body></html>"
+    assert blue_blood.net.client.extract_html_title_hint(missing) is .None
+}
+
+test "deterministic http.Client.Stub + multi-threaded NetBus.Channels end-to-end UI fetch" {
+    let page_bytes: [u8] = "<!doctype html><html><head><title>Stubbed Blood Docs</title></head><body>Zero-GC!</body></html>"
+    let br_body = brotli.compress(page_bytes)
+    let hdrs = http.ClientHeaders.new()
+    hdrs.set("Content-Type", "text/html; charset=utf-8")?
+    hdrs.set("Content-Encoding", "br")?
+
+    let stub_cfg = http.ClientStubConfig {
+        routes: [
+            http.StubRoute {
+                method: .None
+                matcher: .Url { url: "https://docs.example.test/guide" }
+                reply: .Ok {
+                    status: 200
+                    headers: hdrs
+                    body: move br_body
+                }
+            }
+        ]
+        chunk_size: 0
+        default_reply: .None
+    }
+
+    provide { std.tasks.PoolTasks, http.Client.Stub(move stub_cfg) } {
+        scope {
+            let jobs = std.sync.Channel.new<blue_blood.net.client.FetchJob>(8)
+            let results = std.sync.Channel.new<blue_blood.net.client.FetchOutcome>(8)
+            let worker = fork {
+                blue_blood.net.client.worker_loop(jobs, results)
+            }
+
+            provide { blue_blood.net.client.NetBus.Channels(jobs, results) } {
+                let s = blue_blood.shell.BrowserState.new()
+                let cmds = ui.Cmds.new<blue_blood.msg.Msg>()
+                blue_blood.shell.on_with_net(
+                    mut s,
+                    .QuickNavigate { raw: "http://docs.example.test/guide?utm_source=feed&fbclid=99" },
+                    mut cmds,
+                )
+                // URL must already be sanitized AND upgraded to https:// before hitting worker!
+                assert s.tabs.active_url() == "https://docs.example.test/guide"
+                assert s.tabs.tabs[0].shields_blocked == 2
+                assert s.pending_fetches == 1
+
+                std.sync.Channel.close(jobs)
+                let _ = std.tasks.Task.join_ok(move worker)
+
+                let poll_cmds = ui.Cmds.new<blue_blood.msg.Msg>()
+                blue_blood.shell.on_with_net(mut s, .PollNetwork, mut poll_cmds)
+                assert s.pending_fetches == 0
+                assert s.tabs.tabs[0].title == "Stubbed Blood Docs"
+                assert s.tabs.tabs[0].page_buffer.contains("Encoding: br")
+                assert s.http_cache.entry_count() == 1
+            }
+
+            std.sync.Channel.release(move jobs)
+            std.sync.Channel.release(move results)
+        }
+    }
+}
