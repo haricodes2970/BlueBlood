@@ -1,101 +1,281 @@
 namespace blue_blood.webui
 
-priv fn draw_speed_dial_row(mut v: ui.View<blue_blood.msg.Msg>, theme: ui.tokens.Theme) {
-    v.row("speed_dial_1", ui.Box { gap: 10.0 }) { mut v =>
-        ui.kit.button(
-            mut v,
-            "sd_blood",
-            "Blood Language (blood-lang.org)",
-            ui.kit.ButtonStyle { kind: .Primary, size: .Md },
-            theme,
-            .QuickNavigate { raw: "https://blood-lang.org" },
-        )
-        ui.kit.button(
-            mut v,
-            "sd_repo",
-            "BlueBlood GitHub Repo",
-            ui.kit.ButtonStyle { kind: .Secondary, size: .Md },
-            theme,
-            .QuickNavigate { raw: "https://github.com/haricodes2970/BlueBlood" },
-        )
-        ui.kit.button(
-            mut v,
-            "sd_compiler",
-            "anomalyco/blood Source",
-            ui.kit.ButtonStyle { kind: .Secondary, size: .Md },
-            theme,
-            .QuickNavigate { raw: "https://github.com/anomalyco/blood" },
-        )
+priv fn draw_badge(
+    mut v: ui.View<blue_blood.msg.Msg>,
+    key: str,
+    label: str,
+    p: blue_blood.theme.tokens.ThemePalette,
+    accent_col: ui.Color,
+) {
+    let pill_st = v.style(blue_blood.theme.tokens.tone_badge_style(p, accent_col))
+    let txt_st = v.style(ui.Style { color: .Some(accent_col), font: ui.Font.sized(12.0, 2u8) })
+    v.row(key, ui.Box { style: pill_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+        v.text("${key}_t", label, txt_st)
     }
-    v.row("speed_dial_2", ui.Box { gap: 10.0 }) { mut v =>
-        ui.kit.button(
-            mut v,
-            "sd_mem",
-            "blood://memory (Live RAM Profiler)",
-            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
-            theme,
-            .QuickNavigate { raw: "blood://memory" },
-        )
-        ui.kit.button(
-            mut v,
-            "sd_shields",
-            "blood://shields (Privacy Engine)",
-            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
-            theme,
-            .QuickNavigate { raw: "blood://shields" },
-        )
-        ui.kit.button(
-            mut v,
-            "sd_keys",
-            "blood://shortcuts (Hotkeys)",
-            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
-            theme,
-            .QuickNavigate { raw: "blood://shortcuts" },
-        )
-        ui.kit.button(
-            mut v,
-            "sd_work",
-            "+ Open Work Container Tab",
-            ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-            theme,
-            .NewTabInContainer { container: .Work },
-        )
-        ui.kit.button(
-            mut v,
-            "sd_priv",
-            "+ Open Private (MemFs) Tab",
-            ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-            theme,
-            .NewTabInContainer { container: .Private },
-        )
+}
+
+priv fn draw_kbd(
+    mut v: ui.View<blue_blood.msg.Msg>,
+    key: str,
+    combo: str,
+    box_st: ui.StyleId,
+    txt_st: ui.StyleId,
+) {
+    v.row(key, ui.Box { style: box_st, w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center }) { mut v =>
+        v.text("${key}_t", combo, txt_st)
     }
+}
+
+priv fn draw_card_header(
+    mut v: ui.View<blue_blood.msg.Msg>,
+    key: str,
+    title: str,
+    subtitle: str,
+    p: blue_blood.theme.tokens.ThemePalette,
+) {
+    let title_st = v.style(ui.Style { font: ui.Font.sized(20.0, 3u8), color: .Some(p.text_primary) })
+    let sub_st = v.style(ui.Style { font: ui.Font.sized(12.5, 0u8), color: .Some(p.text_secondary) })
+    let hr_st = v.style(ui.Style { bg: .Some(p.border_subtle) })
+    v.col("${key}_hdr", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+        v.text("${key}_ht", title, title_st)
+        v.text("${key}_hs", subtitle, sub_st)
+        v.rect("${key}_hr", ui.Box { style: hr_st, w: .Fill, h: .Fixed { pt: 1.0 } })
+    }
+}
+
+priv struct DialTileSpec {
+    key: str
+    monogram: str
+    title: str
+    subtitle: str
+}
+
+priv fn draw_speed_dial_tile(
+    mut v: ui.View<blue_blood.msg.Msg>,
+    spec: DialTileSpec,
+    badge_col: ui.Color,
+    tile_st: ui.StyleId,
+    p: blue_blood.theme.tokens.ThemePalette,
+    move msg: blue_blood.msg.Msg,
+) {
+    let mono_box_st = v.style(ui.Style {
+        corners: .Circle
+        bg: .Some(p.accent_tint)
+        border_w: 1.0
+        border: .Some(badge_col)
+    })
+    let mono_txt_st = v.style(ui.Style { font: ui.Font.sized(12.5, 3u8), color: .Some(badge_col) })
+    let title_st = v.style(ui.Style { font: ui.Font.sized(13.5, 2u8), color: .Some(p.text_primary) })
+    let sub_st = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(p.text_muted) })
+
+    v.row(spec.key, ui.Box {
+        style: tile_st
+        w: .Fixed { pt: 204.0 }
+        h: .Fixed { pt: 74.0 }
+        gap: 12.0
+        align: .Center
+    }) { mut v =>
+        v.row("${spec.key}_m", ui.Box {
+            style: mono_box_st
+            w: .Fixed { pt: 36.0 }
+            h: .Fixed { pt: 36.0 }
+            align: .Center
+            justify: .Center
+        }) { mut v =>
+            v.text("${spec.key}_mt", spec.monogram, mono_txt_st)
+        }
+        v.col("${spec.key}_lbl", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            v.text("${spec.key}_t", spec.title, title_st)
+            v.text("${spec.key}_s", spec.subtitle, sub_st)
+        }
+    }
+    v.on_click(move msg)
 }
 
 priv fn draw_newtab(
     tabs: blue_blood.tabs.TabManager,
+    omnibox_text: str,
     engine: blue_blood.url_util.SearchEngine,
-    theme: ui.tokens.Theme,
+    p: blue_blood.theme.tokens.ThemePalette,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
     let counts = tabs.counts()
     let total_bytes = tabs.estimated_total_bytes()
-    ui.kit.card_titled(
-        mut v,
-        "ntp_hero",
-        "Blue Blood Browser - Zero-GC Linux Edition",
-        "Built in Blood 0.0.27 | Zero V8 WebUI Bloat | Default Search: ${engine.label()}",
-        .Elevated,
-        theme,
-    ) { mut v =>
-        v.col("ntp_hero_body", ui.Box { gap: 12.0 }) { mut v =>
-            v.row("ntp_badges", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                ui.kit.badge(mut v, "b_active", "Active Tabs: ${counts.active}", .Accent, theme)
-                ui.kit.badge(mut v, "b_bg", "Background: ${counts.background}", .Neutral, theme)
-                ui.kit.badge(mut v, "b_slept", "Slept (<1 KB): ${counts.discarded}", .Ok, theme)
-                ui.kit.badge(mut v, "b_bytes", "Tab State Payload: $total_bytes B", .Link, theme)
+    let brand_st = v.style(ui.Style { font: ui.Font.sized(28.0, 3u8), color: .Some(p.text_primary) })
+    let sub_st = v.style(ui.Style { font: ui.Font.sized(13.0, 0u8), color: .Some(p.text_secondary) })
+    let sec_lbl_st = v.style(ui.Style { font: ui.Font.sized(12.0, 2u8), color: .Some(p.text_muted) })
+    let search_shell_st = v.style(ui.Style {
+        pad: ui.Insets.xy(14.0, 6.0)
+        corners: .Capsule
+        bg: .Some(p.surface_bg)
+        border_w: 1.0
+        border: .Some(p.border_strong)
+        hover_border: .Some(p.accent_hi)
+        glass: .Pill
+        glass_rim: .Some(ui.GlassRim { width: 0.6, glow_spread: 5.0, glow: 0.03, sheen: 0.40, corner: 0.35 })
+        shadow_blur: 18.0
+        shadow_dy: 5.0
+        shadow_alpha: if p.dark { 0.36 } else { 0.10 }
+    })
+    let search_input_st = v.style(blue_blood.theme.tokens.omnibox_input_style(p))
+    let prim_btn_st = v.style(blue_blood.theme.tokens.primary_pill_style(p))
+    let ghost_btn_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
+    let tile_st = v.style(blue_blood.theme.tokens.speed_dial_tile_style(p))
+    let pill_footer_st = v.style(ui.Style {
+        pad: ui.Insets.xy(14.0, 6.0)
+        corners: .Capsule
+        bg: .Some(p.surface_alt)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+    })
+
+    let field_val = if omnibox_text == "blood://newtab" { "" } else { omnibox_text }
+
+    v.col("ntp_page", ui.Box {
+        w: .Fill
+        pad: ui.Insets { left: 28.0, top: 38.0, right: 28.0, bottom: 44.0 }
+        gap: 26.0
+        align: .Center
+    }) { mut v =>
+        // Monumental BBB Warm Sapphire Shield Logo + Display Brand Header
+        v.col("ntp_brand_hero", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            v.canvas_static("ntp_bbb_hero_logo", ui.Size { w: 76.0, h: 76.0 }) { mut ctx =>
+                blue_blood.theme.logo.draw_bbb_logo(mut ctx, 76.0, p.dark)
             }
-            v.label("Quick Launch & Internal Diagnostics:")
-            draw_speed_dial_row(mut v, theme)
+            v.text("ntp_brand_title", "BlueBlood Browser", brand_st)
+            v.text(
+                "ntp_brand_sub",
+                "Warm Sapphire Zero-GC Engine  •  OpenSSL 3  •  Default Search: ${engine.label()}",
+                sub_st,
+            )
+        }
+
+        // Centered Floating Capsule Search Bar
+        v.row("ntp_search_capsule", ui.Box {
+            style: search_shell_st
+            w: .Fixed { pt: 640.0 }
+            h: .Fixed { pt: 46.0 }
+            gap: 10.0
+            align: .Center
+        }) { mut v =>
+            v.canvas_static("ntp_search_ico", ui.Size { w: 16.0, h: 16.0 }) { mut ctx =>
+                blue_blood.theme.icons.draw_icon(mut ctx, .Search, 16.0, p.accent_hi)
+            }
+            v.field(
+                "ntp_search_field",
+                "Search with ${engine.label()} or enter any website address...",
+                field_val,
+                ui.FieldSpec { w: .Fill, h: .Fixed { pt: 34.0 }, style: search_input_st },
+            ) { move next => blue_blood.msg.Msg.OmniboxEdited { text: move next } }
+            v.button_box("ntp_search_go", "Search", .Hug, .Fixed { pt: 32.0 }, prim_btn_st, .SubmitOmnibox)
+        }
+
+        // Clean 2-Row Warm Sapphire Squircle Speed Dial Grid
+        v.col("ntp_dial_section", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
+            v.text("ntp_dial_lbl", "QUICK LAUNCH", sec_lbl_st)
+            v.row("speed_dial_1", ui.Box { gap: 14.0, align: .Center }) { mut v =>
+                draw_speed_dial_tile(
+                    mut v,
+                    DialTileSpec { key: "sd_blood", monogram: "BL", title: "Blood Language", subtitle: "blood-lang.org" },
+                    p.accent_hi,
+                    tile_st,
+                    p,
+                    .QuickNavigate { raw: "https://blood-lang.org" },
+                )
+                draw_speed_dial_tile(
+                    mut v,
+                    DialTileSpec { key: "sd_repo", monogram: "BB", title: "BlueBlood Repo", subtitle: "haricodes2970/BlueBlood" },
+                    p.accent,
+                    tile_st,
+                    p,
+                    .QuickNavigate { raw: "https://github.com/haricodes2970/BlueBlood" },
+                )
+                draw_speed_dial_tile(
+                    mut v,
+                    DialTileSpec { key: "sd_compiler", monogram: "AC", title: "Blood Compiler", subtitle: "anomalyco/blood" },
+                    p.warm_gold,
+                    tile_st,
+                    p,
+                    .QuickNavigate { raw: "https://github.com/anomalyco/blood" },
+                )
+                draw_speed_dial_tile(
+                    mut v,
+                    DialTileSpec { key: "sd_about", monogram: "v8", title: "About BlueBlood", subtitle: "blood://about" },
+                    p.accent_hi,
+                    tile_st,
+                    p,
+                    .QuickNavigate { raw: "blood://about" },
+                )
+            }
+            v.row("speed_dial_2", ui.Box { gap: 14.0, align: .Center }) { mut v =>
+                draw_speed_dial_tile(
+                    mut v,
+                    DialTileSpec { key: "sd_mem", monogram: "RM", title: "RAM Profiler", subtitle: "blood://memory" },
+                    p.secure_green,
+                    tile_st,
+                    p,
+                    .QuickNavigate { raw: "blood://memory" },
+                )
+                draw_speed_dial_tile(
+                    mut v,
+                    DialTileSpec { key: "sd_shields", monogram: "SH", title: "Privacy Shields", subtitle: "blood://shields" },
+                    p.accent_hi,
+                    tile_st,
+                    p,
+                    .QuickNavigate { raw: "blood://shields" },
+                )
+                draw_speed_dial_tile(
+                    mut v,
+                    DialTileSpec { key: "sd_dl", monogram: "DL", title: "Downloads", subtitle: "blood://downloads" },
+                    p.accent,
+                    tile_st,
+                    p,
+                    .QuickNavigate { raw: "blood://downloads" },
+                )
+                draw_speed_dial_tile(
+                    mut v,
+                    DialTileSpec { key: "sd_keys", monogram: "KB", title: "Shortcuts", subtitle: "blood://shortcuts" },
+                    p.warm_gold,
+                    tile_st,
+                    p,
+                    .QuickNavigate { raw: "blood://shortcuts" },
+                )
+            }
+        }
+
+        // Quick Container Launchers + Calm Telemetry Pill
+        v.row("ntp_container_row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.button_box(
+                "sd_work",
+                "+ New Work Tab",
+                .Hug,
+                .Fixed { pt: 30.0 },
+                ghost_btn_st,
+                .NewTabInContainer { container: .Work },
+            )
+            v.button_box(
+                "sd_priv",
+                "+ New Private (MemFs) Tab",
+                .Hug,
+                .Fixed { pt: 30.0 },
+                ghost_btn_st,
+                .NewTabInContainer { container: .Private },
+            )
+            v.button_box(
+                "sd_cmd",
+                "Commander (Ctrl+Space)",
+                .Hug,
+                .Fixed { pt: 30.0 },
+                ghost_btn_st,
+                .ToggleCommander,
+            )
+        }
+
+        v.row("ntp_telemetry_pill", ui.Box { style: pill_footer_st, gap: 10.0, align: .Center }) { mut v =>
+            draw_badge(mut v, "b_active", "Active: ${counts.active}", p, p.accent_hi)
+            draw_badge(mut v, "b_bg", "Background: ${counts.background}", p, p.text_secondary)
+            draw_badge(mut v, "b_slept", "Slept (<1 KB): ${counts.discarded}", p, p.secure_green)
+            draw_badge(mut v, "b_bytes", "Tab State: $total_bytes B", p, p.warm_gold)
         }
     }
 }
@@ -106,7 +286,7 @@ priv fn draw_memory_page(
     http_cache: blue_blood.net.cache.HttpResponseCache,
     media_cache: blue_blood.paint.media_cache.MediaCache,
     blocker: blue_blood.shields.blocker.ShieldsBlocker,
-    theme: ui.tokens.Theme,
+    p: blue_blood.theme.tokens.ThemePalette,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
     let counts = tabs.counts()
@@ -116,70 +296,64 @@ priv fn draw_memory_page(
     let m_stats = media_cache.stats()
     let cache_used = http_cache.used_bytes()
     let media_used = media_cache.used_bytes()
-    ui.kit.card_titled(
-        mut v,
-        "mem_header",
-        "blood://memory - Live Anti-Bloat Tab & Cache Profiler",
-        "Tab State: $total_bytes B | HTTP Cache: $cache_used / ${http_cache.max_bytes_cap} B (H:${c_stats.hits}/M:${c_stats.misses}) | Media Cache: $media_used / ${media_cache.max_bytes_cap} B (H:${m_stats.hits}/M:${m_stats.misses}) | Bloom: ${blocker.bloom_memory_bytes()} B",
-        .Elevated,
-        theme,
-    ) { mut v =>
-        v.col("mem_summary", ui.Box { gap: 10.0 }) { mut v =>
-            v.row("mem_actions", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                ui.kit.badge(mut v, "m_tot", "Tab State: $total_bytes B", .Accent, theme)
-                ui.kit.badge(mut v, "m_cache", "HTTP: ${http_cache.entry_count()} ($cache_used B)", .Link, theme)
-                ui.kit.badge(mut v, "m_media", "Media: ${media_cache.entry_count()} ($media_used B)", .Link, theme)
-                ui.kit.badge(mut v, "m_act", "Active: ${counts.active}", .Ok, theme)
-                ui.kit.badge(mut v, "m_bg", "Bg: ${counts.background}", .Warn, theme)
-                ui.kit.badge(mut v, "m_dis", "Slept: ${counts.discarded}", .Neutral, theme)
-                ui.kit.button(
+    let card_st = v.style(blue_blood.theme.tokens.glass_card_style(p))
+    let prim_st = v.style(blue_blood.theme.tokens.primary_pill_style(p))
+    let sec_st = v.style(blue_blood.theme.tokens.secondary_pill_style(p))
+    let ghost_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
+    let row_st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 8.0)
+        corners: .Rounded
+        radius: 8.0
+        bg: .Some(p.surface_alt)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+    })
+    let txt_st = v.style(ui.Style { font: ui.Font.sized(13.0, 0u8), color: .Some(p.text_primary) })
+
+    v.col("mem_page_wrap", ui.Box { w: .Fill, pad: ui.Insets.xy(28.0, 24.0), align: .Center }) { mut v =>
+        v.col("mem_header", ui.Box { style: card_st, w: .Fill, max_w: 940.0, gap: 14.0 }) { mut v =>
+            draw_card_header(
+                mut v,
+                "mem",
+                "blood://memory — Live Anti-Bloat Tab & Cache Profiler",
+                "Tab State: $total_bytes B  •  HTTP Cache: $cache_used / ${http_cache.max_bytes_cap} B (H:${c_stats.hits}/M:${c_stats.misses})  •  Media Cache: $media_used / ${media_cache.max_bytes_cap} B (H:${m_stats.hits}/M:${m_stats.misses})  •  Bloom: ${blocker.bloom_memory_bytes()} B",
+                p,
+            )
+            v.row("mem_badges", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                draw_badge(mut v, "m_tot", "Tab State: $total_bytes B", p, p.accent_hi)
+                draw_badge(mut v, "m_cache", "HTTP: ${http_cache.entry_count()} ($cache_used B)", p, p.accent)
+                draw_badge(mut v, "m_media", "Media: ${media_cache.entry_count()} ($media_used B)", p, p.accent)
+                draw_badge(mut v, "m_act", "Active: ${counts.active}", p, p.secure_green)
+                draw_badge(mut v, "m_bg", "Bg: ${counts.background}", p, p.warn_amber)
+                draw_badge(mut v, "m_dis", "Slept: ${counts.discarded}", p, p.text_secondary)
+                draw_badge(
                     mut v,
-                    "sleep_all_btn",
-                    "Sleep Background Tabs",
-                    ui.kit.ButtonStyle { kind: .Primary, size: .Sm },
-                    theme,
-                    .DiscardAllBackground,
-                )
-                ui.kit.button(
-                    mut v,
-                    "idle_preset_btn",
-                    "Auto-Sleep: ${discarder.preset.label()}",
-                    ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
-                    theme,
-                    .CycleIdleSleepPreset,
-                )
-                ui.kit.button(
-                    mut v,
-                    "idle_sweep_btn",
-                    "Sweep Idle Now",
-                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                    theme,
-                    .TickIdleDiscarder,
-                )
-                ui.kit.badge(mut v, "m_reclaimed", "Auto-Freed: ${discarder.total_bytes_reclaimed} B (${discarder.total_auto_slept} tabs)", .Ok, theme)
-                ui.kit.button(
-                    mut v,
-                    "purge_cache_btn",
-                    "Purge HTTP",
-                    ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
-                    theme,
-                    .PurgeHttpCache,
-                )
-                ui.kit.button(
-                    mut v,
-                    "purge_media_btn",
-                    "Purge Media",
-                    ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
-                    theme,
-                    .PurgeMediaCache,
+                    "m_reclaimed",
+                    "Auto-Freed: ${discarder.total_bytes_reclaimed} B (${discarder.total_auto_slept} tabs)",
+                    p,
+                    p.secure_green,
                 )
             }
+            v.row("mem_actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.button_box("sleep_all_btn", "Sleep Background Tabs", .Hug, .Fixed { pt: 30.0 }, prim_st, .DiscardAllBackground)
+                v.button_box(
+                    "idle_preset_btn",
+                    "Auto-Sleep: ${discarder.preset.label()}",
+                    .Hug,
+                    .Fixed { pt: 30.0 },
+                    sec_st,
+                    .CycleIdleSleepPreset,
+                )
+                v.button_box("idle_sweep_btn", "Sweep Idle Now", .Hug, .Fixed { pt: 30.0 }, ghost_st, .TickIdleDiscarder)
+                v.button_box("purge_cache_btn", "Purge HTTP", .Hug, .Fixed { pt: 30.0 }, sec_st, .PurgeHttpCache)
+                v.button_box("purge_media_btn", "Purge Media", .Hug, .Fixed { pt: 30.0 }, sec_st, .PurgeMediaCache)
+            }
             v.row("mem_containers", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                ui.kit.badge(mut v, "mc_p", "Personal: ${cont_bytes.personal} B", blue_blood.containers.badge_tone(.Personal), theme)
-                ui.kit.badge(mut v, "mc_w", "Work: ${cont_bytes.work} B", blue_blood.containers.badge_tone(.Work), theme)
-                ui.kit.badge(mut v, "mc_b", "Banking: ${cont_bytes.banking} B", blue_blood.containers.badge_tone(.Banking), theme)
-                ui.kit.badge(mut v, "mc_s", "Shopping: ${cont_bytes.shopping} B", blue_blood.containers.badge_tone(.Shopping), theme)
-                ui.kit.badge(mut v, "mc_x", "Private (MemFs): ${cont_bytes.private_mem} B", blue_blood.containers.badge_tone(.Private), theme)
+                draw_badge(mut v, "mc_p", "Personal: ${cont_bytes.personal} B", p, blue_blood.containers.accent_color(.Personal))
+                draw_badge(mut v, "mc_w", "Work: ${cont_bytes.work} B", p, blue_blood.containers.accent_color(.Work))
+                draw_badge(mut v, "mc_b", "Banking: ${cont_bytes.banking} B", p, blue_blood.containers.accent_color(.Banking))
+                draw_badge(mut v, "mc_s", "Shopping: ${cont_bytes.shopping} B", p, blue_blood.containers.accent_color(.Shopping))
+                draw_badge(mut v, "mc_x", "Private (MemFs): ${cont_bytes.private_mem} B", p, blue_blood.containers.accent_color(.Private))
             }
             for i in 0..tabs.tabs.len() {
                 let t_bytes = tabs.tabs[i].estimated_bytes()
@@ -188,27 +362,16 @@ priv fn draw_memory_page(
                     .Background => "BACKGROUND"
                     .Discarded => "SLEPT (0 B page buffer)"
                 }
-                let row_key = "mem_tab_$i"
-                v.row(row_key, ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                    v.label("#${tabs.tabs[i].id} [${tabs.tabs[i].container.label()}] ${tabs.tabs[i].title} (${tabs.tabs[i].url}) - $status_str - $t_bytes B")
+                v.row("mem_tab_$i", ui.Box { style: row_st, w: .Fill, gap: 10.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text(
+                        "mem_tab_t_$i",
+                        "#${tabs.tabs[i].id} [${tabs.tabs[i].container.label()}] ${tabs.tabs[i].title} (${tabs.tabs[i].url}) — $status_str — $t_bytes B",
+                        txt_st,
+                    )
                     if tabs.tabs[i].status is .Background {
-                        ui.kit.button(
-                            mut v,
-                            "sleep_row_$i",
-                            "Sleep Tab",
-                            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
-                            theme,
-                            .DiscardTab { index: i },
-                        )
+                        v.button_box("sleep_row_$i", "Sleep Tab", .Hug, .Fixed { pt: 26.0 }, sec_st, .DiscardTab { index: i })
                     } else if tabs.tabs[i].status is .Discarded {
-                        ui.kit.button(
-                            mut v,
-                            "wake_row_$i",
-                            "Wake Tab",
-                            ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                            theme,
-                            .SwitchTab { index: i },
-                        )
+                        v.button_box("wake_row_$i", "Wake Tab", .Hug, .Fixed { pt: 26.0 }, ghost_st, .SwitchTab { index: i })
                     }
                 }
             }
@@ -220,61 +383,84 @@ priv fn draw_shields_page(
     active_tab: blue_blood.tabs.Tab,
     https_up: blue_blood.shields.https_upgrade.HttpsUpgrader,
     blocker: blue_blood.shields.blocker.ShieldsBlocker,
-    theme: ui.tokens.Theme,
+    p: blue_blood.theme.tokens.ThemePalette,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
     let state_word = if active_tab.shields_up { "ENABLED" } else { "DISABLED" }
     let hdrs = blue_blood.shields.sanitizer.privacy_headers(active_tab.shields_up)
     let host = blue_blood.url_util.extract_host(active_tab.url)
     let exempted = https_up.has_exception(host)
-    ui.kit.card_titled(
-        mut v,
-        "shields_card",
-        "blood://shields - Pre-Socket Privacy & Ad-Block Architecture",
-        "Tab Shields: $state_word | Tab Blocked: ${active_tab.shields_blocked} | Global Blocked: ${blocker.total_blocked}/${blocker.total_checked} | Rules: ${blocker.rule_count()} | Bloom RAM: ${blocker.bloom_memory_bytes()} B",
-        .Elevated,
-        theme,
-    ) { mut v =>
-        v.col("shields_list", ui.Box { gap: 8.0 }) { mut v =>
-            v.label("1. Pre-Socket Filter Gate (Active): ${blocker.bloom_memory_bytes()} B L1 Bloom Sketch + Radix Trie (${blocker.rule_count()} rules, 0 heap allocs/check).")
-            v.label("2. URL Query Sanitizer & De-AMP (Active): Strips utm_*, fbclid, gclid, mc_eid, msclkid & unwinds AMP wrappers.")
+    let card_st = v.style(blue_blood.theme.tokens.glass_card_style(p))
+    let prim_st = v.style(blue_blood.theme.tokens.primary_pill_style(p))
+    let sec_st = v.style(blue_blood.theme.tokens.secondary_pill_style(p))
+    let ghost_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
+    let danger_st = v.style(blue_blood.theme.tokens.danger_pill_style(p))
+    let body_st = v.style(ui.Style { font: ui.Font.sized(13.5, 0u8), color: .Some(p.text_primary) })
+
+    v.col("shields_page_wrap", ui.Box { w: .Fill, pad: ui.Insets.xy(28.0, 24.0), align: .Center }) { mut v =>
+        v.col("shields_card", ui.Box { style: card_st, w: .Fill, max_w: 940.0, gap: 12.0 }) { mut v =>
+            draw_card_header(
+                mut v,
+                "sh",
+                "blood://shields — Pre-Socket Privacy & Ad-Block Architecture",
+                "Tab Shields: $state_word  •  Tab Blocked: ${active_tab.shields_blocked}  •  Global Blocked: ${blocker.total_blocked}/${blocker.total_checked}  •  Rules: ${blocker.rule_count()}  •  Bloom RAM: ${blocker.bloom_memory_bytes()} B",
+                p,
+            )
+            v.text(
+                "sh_l1",
+                "1. Pre-Socket Filter Gate (Active): ${blocker.bloom_memory_bytes()} B L1 Bloom Sketch + Radix Trie (${blocker.rule_count()} rules, 0 heap allocs/check).",
+                body_st,
+            )
+            v.text(
+                "sh_l2",
+                "2. URL Query Sanitizer & De-AMP (Active): Strips utm_*, fbclid, gclid, mc_eid, msclkid and unwinds AMP wrappers.",
+                body_st,
+            )
             let pol = if https_up.enabled { "ON" } else { "OFF" }
-            v.label("3. HTTPS-First Upgrader (Active): Policy=$pol | Upgrades=${https_up.total_upgrades} | Host Exceptions=${https_up.exceptions.len()} | Outgoing Headers=${hdrs.len()}")
+            v.text(
+                "sh_l3",
+                "3. HTTPS-First Upgrader (Active): Policy=$pol | Upgrades=${https_up.total_upgrades} | Host Exceptions=${https_up.exceptions.len()} | Outgoing Privacy Headers=${hdrs.len()}",
+                body_st,
+            )
             let memfs_probe: [u8] = "ok"
             let memfs_ok = blue_blood.containers.private_memfs_roundtrip("/private/probe.bin", memfs_probe) == 2
             let memfs_str = if memfs_ok { "VERIFIED_ZERO_DISK" } else { "OFF" }
-            v.label("4. Container Partitioning (Active): Personal, Work, Banking, Shopping, Private (MemFs: $memfs_str).")
-            v.row("shields_actions_row", ui.Box { gap: 8.0 }) { mut v =>
-                ui.kit.button(
-                    mut v,
+            v.text(
+                "sh_l4",
+                "4. Container Partitioning (Active): Personal, Work, Banking, Shopping, Private (MemFs: $memfs_str).",
+                body_st,
+            )
+            v.row("shields_actions_row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.button_box(
                     "shields_toggle_page_btn",
                     if active_tab.shields_up { "Disable Shields for Tab" } else { "Enable Shields for Tab" },
-                    ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
-                    theme,
+                    .Hug,
+                    .Fixed { pt: 30.0 },
+                    sec_st,
                     .ToggleShieldsActive,
                 )
-                ui.kit.button(
-                    mut v,
+                v.button_box(
                     "https_toggle_btn",
                     if https_up.enabled { "HTTPS-First: ON" } else { "HTTPS-First: OFF" },
-                    ui.kit.ButtonStyle { kind: if https_up.enabled { .Primary } else { .Ghost }, size: .Sm },
-                    theme,
+                    .Hug,
+                    .Fixed { pt: 30.0 },
+                    if https_up.enabled { prim_st } else { ghost_st },
                     .ToggleHttpsUpgrade,
                 )
-                ui.kit.button(
-                    mut v,
+                v.button_box(
                     "https_exempt_btn",
                     if exempted { "Re-enable HTTPS for $host" } else { "Exempt $host (Allow HTTP)" },
-                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                    theme,
+                    .Hug,
+                    .Fixed { pt: 30.0 },
+                    ghost_st,
                     .ToggleHttpsExceptionActive,
                 )
-                ui.kit.button(
-                    mut v,
+                v.button_box(
                     "test_probe_tracker_btn",
                     "Simulate Tracker Probe (doubleclick.net)",
-                    ui.kit.ButtonStyle { kind: .Danger, size: .Sm },
-                    theme,
+                    .Hug,
+                    .Fixed { pt: 30.0 },
+                    danger_st,
                     .QuickNavigate { raw: "https://stats.g.doubleclick.net/pixel.js" },
                 )
             }
@@ -286,55 +472,53 @@ priv fn draw_history_page(
     active_tab: blue_blood.tabs.Tab,
     closed_count: u64,
     persistent_history: [blue_blood.storage.history.HistoryRecord],
-    theme: ui.tokens.Theme,
+    p: blue_blood.theme.tokens.ThemePalette,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
-    ui.kit.card_titled(
-        mut v,
-        "hist_card",
-        "blood://history - Browsing History (SQLite WAL)",
-        "Persisted sites: ${persistent_history.len()} | Tab stack: ${active_tab.nav_stack.len()} | Closed tabs: $closed_count",
-        .Elevated,
-        theme,
-    ) { mut v =>
-        v.col("hist_items", ui.Box { gap: 6.0 }) { mut v =>
+    let card_st = v.style(blue_blood.theme.tokens.glass_card_style(p))
+    let ghost_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
+    let danger_st = v.style(blue_blood.theme.tokens.danger_pill_style(p))
+    let row_st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 6.0)
+        corners: .Rounded
+        radius: 8.0
+        bg: .Some(p.surface_alt)
+    })
+    let txt_st = v.style(ui.Style { font: ui.Font.sized(13.0, 0u8), color: .Some(p.text_primary) })
+
+    v.col("hist_page_wrap", ui.Box { w: .Fill, pad: ui.Insets.xy(28.0, 24.0), align: .Center }) { mut v =>
+        v.col("hist_card", ui.Box { style: card_st, w: .Fill, max_w: 940.0, gap: 10.0 }) { mut v =>
+            draw_card_header(
+                mut v,
+                "hist",
+                "blood://history — Browsing History (SQLite WAL)",
+                "Persisted sites: ${persistent_history.len()}  •  Tab stack: ${active_tab.nav_stack.len()}  •  Closed tabs: $closed_count",
+                p,
+            )
             v.row("hist_actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                ui.kit.button(
-                    mut v,
-                    "hist_wipe_btn",
-                    "Wipe All History",
-                    ui.kit.ButtonStyle { kind: .Danger, size: .Sm },
-                    theme,
-                    .WipeAllHistory,
-                )
+                v.button_box("hist_wipe_btn", "Wipe All History", .Hug, .Fixed { pt: 30.0 }, danger_st, .WipeAllHistory)
             }
             for i in 0..persistent_history.len() {
                 let target = persistent_history[i].url.clone()
-                v.row("phist_row_$i", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.label("[${persistent_history[i].visit_count}x] ${persistent_history[i].title} (${persistent_history[i].url})")
-                    ui.kit.button(
-                        mut v,
-                        "phist_go_$i",
-                        "Open",
-                        ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                        theme,
-                        .QuickNavigate { raw: target },
+                v.row("phist_row_$i", ui.Box { style: row_st, w: .Fill, gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text(
+                        "phist_t_$i",
+                        "[${persistent_history[i].visit_count}x] ${persistent_history[i].title} (${persistent_history[i].url})",
+                        txt_st,
                     )
+                    v.button_box("phist_go_$i", "Open", .Hug, .Fixed { pt: 26.0 }, ghost_st, .QuickNavigate { raw: target })
                 }
             }
             for i in 0..active_tab.nav_stack.len() {
-                let marker = if i == active_tab.nav_index { "-> [CURRENT]" } else { "   " }
+                let marker = if i == active_tab.nav_index { "[CURRENT]" } else { "         " }
                 let entry_url = active_tab.nav_stack[i].url.clone()
-                v.row("hist_row_$i", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.label("$marker #$i: ${active_tab.nav_stack[i].title} (${active_tab.nav_stack[i].url})")
-                    ui.kit.button(
-                        mut v,
-                        "hist_go_$i",
-                        "Visit",
-                        ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                        theme,
-                        .QuickNavigate { raw: entry_url },
+                v.row("hist_row_$i", ui.Box { style: row_st, w: .Fill, gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text(
+                        "hist_t_$i",
+                        "$marker #$i: ${active_tab.nav_stack[i].title} (${active_tab.nav_stack[i].url})",
+                        txt_st,
                     )
+                    v.button_box("hist_go_$i", "Visit", .Hug, .Fixed { pt: 26.0 }, ghost_st, .QuickNavigate { raw: entry_url })
                 }
             }
         }
@@ -343,107 +527,125 @@ priv fn draw_history_page(
 
 priv fn draw_bookmarks_page(
     bookmarks: [blue_blood.msg.BookmarkItem],
-    theme: ui.tokens.Theme,
+    p: blue_blood.theme.tokens.ThemePalette,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
-    ui.kit.card_titled(
-        mut v,
-        "bm_card",
-        "blood://bookmarks - Saved Bookmarks (SQLite)",
-        "Total saved bookmarks: ${bookmarks.len()} (Press Ctrl+D or click Star on any page to toggle)",
-        .Elevated,
-        theme,
-    ) { mut v =>
-        v.col("bm_rows", ui.Box { gap: 8.0 }) { mut v =>
-            ui.kit.button(
+    let card_st = v.style(blue_blood.theme.tokens.glass_card_style(p))
+    let sec_st = v.style(blue_blood.theme.tokens.secondary_pill_style(p))
+    let row_st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 8.0)
+        corners: .Rounded
+        radius: 8.0
+        bg: .Some(p.surface_alt)
+    })
+    let title_st = v.style(ui.Style { font: ui.Font.sized(13.5, 2u8), color: .Some(p.text_primary) })
+    let url_st = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(p.accent_hi) })
+
+    v.col("bm_page_wrap", ui.Box { w: .Fill, pad: ui.Insets.xy(28.0, 24.0), align: .Center }) { mut v =>
+        v.col("bm_card", ui.Box { style: card_st, w: .Fill, max_w: 940.0, gap: 10.0 }) { mut v =>
+            draw_card_header(
                 mut v,
-                "bm_export_json",
-                "Export Bookmarks JSON",
-                ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
-                theme,
-                .ExportBookmarksJson,
+                "bm",
+                "blood://bookmarks — Saved Bookmarks (SQLite)",
+                "Total saved bookmarks: ${bookmarks.len()}  •  Press Ctrl+D or click the gold Star inside the Omnibox to toggle",
+                p,
             )
+            v.row("bm_actions", ui.Box { gap: 8.0 }) { mut v =>
+                v.button_box("bm_export_json", "Export Bookmarks JSON", .Hug, .Fixed { pt: 30.0 }, sec_st, .ExportBookmarksJson)
+            }
             for i in 0..bookmarks.len() {
                 let target = bookmarks[i].url.clone()
-                v.row("bm_page_row_$i", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                    v.label("${bookmarks[i].title} - ${bookmarks[i].url}")
-                    ui.kit.button(
-                        mut v,
-                        "bm_open_$i",
-                        "Open",
-                        ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
-                        theme,
-                        .QuickNavigate { raw: target },
-                    )
+                v.row("bm_page_row_$i", ui.Box { style: row_st, w: .Fill, gap: 10.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.col("bm_info_$i", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.text("bm_ti_$i", bookmarks[i].title, title_st)
+                        v.text("bm_ur_$i", bookmarks[i].url, url_st)
+                    }
+                    v.button_box("bm_open_$i", "Open", .Hug, .Fixed { pt: 28.0 }, sec_st, .QuickNavigate { raw: target })
                 }
             }
         }
     }
 }
 
-priv fn draw_shortcuts_page(theme: ui.tokens.Theme, mut v: ui.View<blue_blood.msg.Msg>) {
-    ui.kit.card_titled(
-        mut v,
-        "keys_card",
-        "blood://shortcuts - Native Linux Keyboard Shortcuts",
-        "Zero-latency key bindings wired directly into pkg/ui View.key",
-        .Elevated,
-        theme,
-    ) { mut v =>
-        v.col("keys_rows", ui.Box { gap: 8.0 }) { mut v =>
+priv fn draw_shortcuts_page(p: blue_blood.theme.tokens.ThemePalette, mut v: ui.View<blue_blood.msg.Msg>) {
+    let card_st = v.style(blue_blood.theme.tokens.glass_card_style(p))
+    let kbd_box_st = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 2.0)
+        corners: .Rounded
+        radius: 6.0
+        bg: .Some(p.surface_alt)
+        border_w: 1.0
+        border: .Some(p.border_strong)
+    })
+    let kbd_txt_st = v.style(ui.Style { font: ui.Font.sized(12.0, 4u8), color: .Some(p.accent_hi) })
+    let lbl_st = v.style(ui.Style { font: ui.Font.sized(13.0, 0u8), color: .Some(p.text_primary) })
+
+    v.col("keys_page_wrap", ui.Box { w: .Fill, pad: ui.Insets.xy(28.0, 24.0), align: .Center }) { mut v =>
+        v.col("keys_card", ui.Box { style: card_st, w: .Fill, max_w: 940.0, gap: 12.0 }) { mut v =>
+            draw_card_header(
+                mut v,
+                "keys",
+                "blood://shortcuts — Native Linux Keyboard Shortcuts",
+                "Zero-latency key bindings wired directly into pkg/ui View.key",
+                p,
+            )
             v.row("kr_1", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                ui.kit.kbd(mut v, "k_ct", "Ctrl+T", theme)
-                v.label("Open New Tab")
-                ui.kit.kbd(mut v, "k_cw", "Ctrl+W", theme)
-                v.label("Close Active Tab")
-                ui.kit.kbd(mut v, "k_cst", "Ctrl+Shift+T", theme)
-                v.label("Reopen Closed Tab")
+                draw_kbd(mut v, "k_ct", "Ctrl+T", kbd_box_st, kbd_txt_st)
+                v.text("kl_ct", "New Tab", lbl_st)
+                draw_kbd(mut v, "k_cw", "Ctrl+W", kbd_box_st, kbd_txt_st)
+                v.text("kl_cw", "Close Tab", lbl_st)
+                draw_kbd(mut v, "k_cst", "Ctrl+Shift+T", kbd_box_st, kbd_txt_st)
+                v.text("kl_cst", "Reopen Closed Tab", lbl_st)
             }
             v.row("kr_2", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                ui.kit.kbd(mut v, "k_cr", "Ctrl+R", theme)
-                v.label("Reload Active Tab")
-                ui.kit.kbd(mut v, "k_cd", "Ctrl+D", theme)
-                v.label("Bookmark Active Page")
-                ui.kit.kbd(mut v, "k_cb", "Ctrl+B", theme)
-                v.label("Toggle Bookmark Bar")
+                draw_kbd(mut v, "k_cl", "Ctrl+L", kbd_box_st, kbd_txt_st)
+                v.text("kl_cl", "Focus Omnibox", lbl_st)
+                draw_kbd(mut v, "k_cr", "Ctrl+R", kbd_box_st, kbd_txt_st)
+                v.text("kl_cr", "Reload Page", lbl_st)
+                draw_kbd(mut v, "k_cd", "Ctrl+D", kbd_box_st, kbd_txt_st)
+                v.text("kl_cd", "Bookmark Page", lbl_st)
             }
             v.row("kr_3", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                ui.kit.kbd(mut v, "k_al", "Alt+Left", theme)
-                v.label("Go Back")
-                ui.kit.kbd(mut v, "k_ar", "Alt+Right", theme)
-                v.label("Go Forward")
-                ui.kit.kbd(mut v, "k_ah", "Alt+Home", theme)
-                v.label("Go Home")
+                draw_kbd(mut v, "k_al", "Alt+Left", kbd_box_st, kbd_txt_st)
+                v.text("kl_al", "Go Back", lbl_st)
+                draw_kbd(mut v, "k_ar", "Alt+Right", kbd_box_st, kbd_txt_st)
+                v.text("kl_ar", "Go Forward", lbl_st)
+                draw_kbd(mut v, "k_ah", "Alt+Home", kbd_box_st, kbd_txt_st)
+                v.text("kl_ah", "Go Home", lbl_st)
             }
             v.row("kr_4", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                ui.kit.kbd(mut v, "k_cf", "Ctrl+F", theme)
-                v.label("Find in Page")
-                ui.kit.kbd(mut v, "k_esc", "Escape", theme)
-                v.label("Close Find Bar")
-                ui.kit.kbd(mut v, "k_cq", "Ctrl+Q", theme)
-                v.label("Quit Blue Blood")
+                draw_kbd(mut v, "k_cf", "Ctrl+F", kbd_box_st, kbd_txt_st)
+                v.text("kl_cf", "Find in Page", lbl_st)
+                draw_kbd(mut v, "k_esc", "Escape", kbd_box_st, kbd_txt_st)
+                v.text("kl_esc", "Close Overlays", lbl_st)
+                draw_kbd(mut v, "k_csf", "Ctrl+Shift+F", kbd_box_st, kbd_txt_st)
+                v.text("kl_csf", "Toggle Fullscreen", lbl_st)
             }
             v.row("kr_5", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                ui.kit.kbd(mut v, "k_zi", "Ctrl+=", theme)
-                v.label("Zoom In")
-                ui.kit.kbd(mut v, "k_zo", "Ctrl+-", theme)
-                v.label("Zoom Out")
-                ui.kit.kbd(mut v, "k_zr", "Ctrl+0", theme)
-                v.label("Reset Zoom (100%)")
+                draw_kbd(mut v, "k_zi", "Ctrl+=", kbd_box_st, kbd_txt_st)
+                v.text("kl_zi", "Zoom In", lbl_st)
+                draw_kbd(mut v, "k_zo", "Ctrl+-", kbd_box_st, kbd_txt_st)
+                v.text("kl_zo", "Zoom Out", lbl_st)
+                draw_kbd(mut v, "k_zr", "Ctrl+0", kbd_box_st, kbd_txt_st)
+                v.text("kl_zr", "Reset Zoom (100%)", lbl_st)
             }
             v.row("kr_6", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                ui.kit.kbd(mut v, "k_sv", "Ctrl+Shift+S", theme)
-                v.label("Toggle Split View")
-                ui.kit.kbd(mut v, "k_sp", "Ctrl+Shift+P", theme)
-                v.label("Toggle Side Panel")
-                ui.kit.kbd(mut v, "k_cmd", "Ctrl+Space", theme)
-                v.label("Commander Palette")
+                draw_kbd(mut v, "k_sv", "Ctrl+Shift+S", kbd_box_st, kbd_txt_st)
+                v.text("kl_sv", "Toggle Split View", lbl_st)
+                draw_kbd(mut v, "k_sp", "Ctrl+Shift+P", kbd_box_st, kbd_txt_st)
+                v.text("kl_sp", "Toggle Side Panel", lbl_st)
+                draw_kbd(mut v, "k_cmd", "Ctrl+Space", kbd_box_st, kbd_txt_st)
+                v.text("kl_cmd", "Commander Palette", lbl_st)
             }
             v.row("kr_7", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                ui.kit.kbd(mut v, "k_dt", "Ctrl+Shift+I", theme)
-                v.label("Toggle DevTools Inspector")
-                ui.kit.kbd(mut v, "k_vs", "Ctrl+U", theme)
-                v.label("View Source (Syntax Highlighted)")
+                draw_kbd(mut v, "k_dt", "Ctrl+Shift+I", kbd_box_st, kbd_txt_st)
+                v.text("kl_dt", "Toggle DevTools", lbl_st)
+                draw_kbd(mut v, "k_vs", "Ctrl+U", kbd_box_st, kbd_txt_st)
+                v.text("kl_vs", "View Source", lbl_st)
+                draw_kbd(mut v, "k_cb", "Ctrl+B", kbd_box_st, kbd_txt_st)
+                v.text("kl_cb", "Toggle Bookmark Bar", lbl_st)
+                draw_kbd(mut v, "k_cq", "Ctrl+Q", kbd_box_st, kbd_txt_st)
+                v.text("kl_cq", "Quit BlueBlood", lbl_st)
             }
         }
     }
@@ -451,38 +653,36 @@ priv fn draw_shortcuts_page(theme: ui.tokens.Theme, mut v: ui.View<blue_blood.ms
 
 priv fn draw_downloads_page(
     downloads: [blue_blood.storage.downloads.DownloadRecord],
-    theme: ui.tokens.Theme,
+    p: blue_blood.theme.tokens.ThemePalette,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
-    ui.kit.card_titled(
-        mut v,
-        "dl_card",
-        "blood://downloads - SHA-256 Verified Download Manager",
-        "Recorded downloads: ${downloads.len()} (Private MemFs downloads never log to SQLite)",
-        .Elevated,
-        theme,
-    ) { mut v =>
-        v.col("dl_body", ui.Box { gap: 8.0 }) { mut v =>
+    let card_st = v.style(blue_blood.theme.tokens.glass_card_style(p))
+    let prim_st = v.style(blue_blood.theme.tokens.primary_pill_style(p))
+    let sec_st = v.style(blue_blood.theme.tokens.secondary_pill_style(p))
+    let row_st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 8.0)
+        corners: .Rounded
+        radius: 8.0
+        bg: .Some(p.surface_alt)
+    })
+    let txt_st = v.style(ui.Style { font: ui.Font.sized(13.0, 0u8), color: .Some(p.text_primary) })
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(13.0, 0u8), color: .Some(p.text_secondary) })
+
+    v.col("dl_page_wrap", ui.Box { w: .Fill, pad: ui.Insets.xy(28.0, 24.0), align: .Center }) { mut v =>
+        v.col("dl_card", ui.Box { style: card_st, w: .Fill, max_w: 940.0, gap: 12.0 }) { mut v =>
+            draw_card_header(
+                mut v,
+                "dl",
+                "blood://downloads — SHA-256 Verified Download Manager",
+                "Recorded downloads: ${downloads.len()}  •  Private MemFs downloads never log to SQLite",
+                p,
+            )
             v.row("dl_actions", ui.Box { gap: 8.0 }) { mut v =>
-                ui.kit.button(
-                    mut v,
-                    "dl_snap_btn",
-                    "Save Active Snapshot (SHA-256)",
-                    ui.kit.ButtonStyle { kind: .Primary, size: .Sm },
-                    theme,
-                    .SavePageDownload,
-                )
-                ui.kit.button(
-                    mut v,
-                    "dl_sess_btn",
-                    "Checkpoint Session to SQLite",
-                    ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
-                    theme,
-                    .SaveSessionNow,
-                )
+                v.button_box("dl_snap_btn", "Save Active Snapshot (SHA-256)", .Hug, .Fixed { pt: 30.0 }, prim_st, .SavePageDownload)
+                v.button_box("dl_sess_btn", "Checkpoint Session to SQLite", .Hug, .Fixed { pt: 30.0 }, sec_st, .SaveSessionNow)
             }
             if downloads.is_empty() {
-                v.label("No downloads yet. Click 'Save Active Snapshot (SHA-256)' to test verified writing.")
+                v.text("dl_empty", "No downloads yet. Click 'Save Active Snapshot (SHA-256)' to verify a cryptographic write.", muted_st)
             } else {
                 for i in 0..downloads.len() {
                     let st = downloads[i].status.label()
@@ -491,7 +691,13 @@ priv fn draw_downloads_page(
                     } else {
                         downloads[i].sha256_hex.clone()
                     }
-                    v.label("${downloads[i].filename} (${downloads[i].total_bytes} B) | $st | sha256:$short_hash... | ${downloads[i].dest_path}")
+                    v.row("dl_row_$i", ui.Box { style: row_st, w: .Fill }) { mut v =>
+                        v.text(
+                            "dl_t_$i",
+                            "${downloads[i].filename} (${downloads[i].total_bytes} B)  •  $st  •  sha256:$short_hash...  •  ${downloads[i].dest_path}",
+                            txt_st,
+                        )
+                    }
                 }
             }
         }
@@ -499,21 +705,35 @@ priv fn draw_downloads_page(
 }
 
 priv fn draw_about_page(
-    theme: ui.tokens.Theme,
+    p: blue_blood.theme.tokens.ThemePalette,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
-    ui.kit.card_titled(
-        mut v,
-        "about_card",
-        "blood://about - Blue Blood Architecture",
-        "Blue Blood v0.7.0 (Phase 7 Commander, DevTools, OpenSSL 3 TLS/Crypto & LTO Release) | Blood 0.0.27 | Linux x86_64 Native pkg/ui | Zero-GC",
-        .Elevated,
-        theme,
-    ) { mut v =>
-        v.col("about_body", ui.Box { gap: 6.0 }) { mut v =>
-            v.label("Maintainer Agent: Rakta (/rakta)")
-            v.label("Repository: https://github.com/haricodes2970/BlueBlood")
-            v.label("Cut Bloat: 19 Brave non-browser modules excluded (Wallet, BAT Ads, Leo AI, News, IPFS, P3A).")
+    let card_st = v.style(blue_blood.theme.tokens.glass_card_style(p))
+    let title_st = v.style(ui.Style { font: ui.Font.sized(22.0, 3u8), color: .Some(p.text_primary) })
+    let sub_st = v.style(ui.Style { font: ui.Font.sized(13.0, 0u8), color: .Some(p.accent_hi) })
+    let body_st = v.style(ui.Style { font: ui.Font.sized(13.5, 0u8), color: .Some(p.text_secondary) })
+    let hr_st = v.style(ui.Style { bg: .Some(p.border_subtle) })
+
+    v.col("about_page_wrap", ui.Box { w: .Fill, pad: ui.Insets.xy(28.0, 28.0), align: .Center }) { mut v =>
+        v.col("about_card", ui.Box { style: card_st, w: .Fill, max_w: 880.0, gap: 14.0 }) { mut v =>
+            v.row("about_hero", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+                v.canvas_static("about_bbb_logo", ui.Size { w: 48.0, h: 48.0 }) { mut ctx =>
+                    blue_blood.theme.logo.draw_bbb_logo(mut ctx, 48.0, p.dark)
+                }
+                v.col("about_titles", ui.Box { gap: 3.0 }) { mut v =>
+                    v.text("about_t", "BlueBlood Browser v0.8.0", title_st)
+                    v.text(
+                        "about_s",
+                        "Phase 8 Warm Blue UI & BBB Brand Identity  •  100% Pure Blood 0.0.27  •  Zero-GC Linux GPU",
+                        sub_st,
+                    )
+                }
+            }
+            v.rect("about_hr", ui.Box { style: hr_st, w: .Fill, h: .Fixed { pt: 1.0 } })
+            v.text("about_b1", "Theme: Warm Blue (Sapphire & Twilight Dark / Warm Porcelain Light) with native Liquid Glass shaders.", body_st)
+            v.text("about_b2", "Brand Identity: Custom BBB faceted sapphire shield crest (monumental central B flanked by nested B wings).", body_st)
+            v.text("about_b3", "Maintainer Agent: Rakta (/rakta)  •  Repository: https://github.com/haricodes2970/BlueBlood", body_st)
+            v.text("about_b4", "Cut Bloat: 19 Brave non-browser modules excluded (Wallet, BAT Ads, Leo AI, News, IPFS, P3A).", body_st)
         }
     }
 }
@@ -522,10 +742,9 @@ priv fn draw_external_viewport(
     active_tab: blue_blood.tabs.Tab,
     find_state: blue_blood.find.FindState,
     engine: blue_blood.url_util.SearchEngine,
-    theme: ui.tokens.Theme,
+    p: blue_blood.theme.tokens.ThemePalette,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
-    let dark = theme is .Dark
     let host = blue_blood.url_util.extract_host(active_tab.url)
     let proto_label = match active_tab.kind {
         .HttpUrl { secure } => if secure { "HTTPS Encrypted" } else { "HTTP Cleartext" }
@@ -538,94 +757,43 @@ priv fn draw_external_viewport(
     let z = blue_blood.layout.box_tree.clamp_zoom(active_tab.zoom)
     let zoom_pct = (z * 100.0 + 0.5).to_u64()
 
-    // Hoist semantic typography and card styles once per frame outside the block loop.
-    let h1_style = v.style(ui.Style {
-        font: ui.Font.sized(24.0 * z, 3u8)
-        color: .Some(if dark { ui.Color.srgb(245, 248, 255, 1.0) } else { ui.Color.srgb(15, 20, 30, 1.0) })
-    })
-    let h2_style = v.style(ui.Style {
-        font: ui.Font.sized(19.0 * z, 2u8)
-        color: .Some(if dark { ui.Color.srgb(225, 234, 248, 1.0) } else { ui.Color.srgb(24, 34, 48, 1.0) })
-    })
-    let h3_style = v.style(ui.Style {
-        font: ui.Font.sized(16.0 * z, 2u8)
-        color: .Some(if dark { ui.Color.srgb(198, 212, 235, 1.0) } else { ui.Color.srgb(35, 48, 68, 1.0) })
-    })
-    let body_style = v.style(ui.Style {
-        font: ui.Font.sized(14.0 * z, 0u8)
-        color: .Some(if dark { ui.Color.srgb(212, 219, 232, 1.0) } else { ui.Color.srgb(32, 38, 48, 1.0) })
-    })
-    let code_box_style = v.style(ui.Style {
-        pad: ui.Insets.xy(12.0, 8.0)
-        radius: 6.0
-        bg: .Some(if dark { ui.Color.srgb(18, 23, 34, 1.0) } else { ui.Color.srgb(236, 240, 247, 1.0) })
-        border_w: 1.0
-        border: .Some(if dark { ui.Color.srgb(42, 52, 72, 1.0) } else { ui.Color.srgb(200, 210, 224, 1.0) })
-    })
-    let code_text_style = v.style(ui.Style {
-        font: ui.Font.sized(13.0 * z, 4u8)
-        color: .Some(if dark { ui.Color.srgb(148, 226, 213, 1.0) } else { ui.Color.srgb(22, 88, 76, 1.0) })
-    })
-    let canvas_frame_style = v.style(ui.Style {
-        radius: 6.0
-        bg: .Some(if dark { ui.Color.srgb(14, 18, 28, 1.0) } else { ui.Color.srgb(248, 250, 252, 1.0) })
-        border_w: 1.0
-        border: .Some(if dark { ui.Color.srgb(52, 66, 92, 1.0) } else { ui.Color.srgb(185, 198, 218, 1.0) })
-    })
-    let quote_box_style = v.style(ui.Style {
-        pad: ui.Insets.xy(14.0, 8.0)
-        radius: 4.0
-        bg: .Some(if dark { ui.Color.srgb(22, 27, 40, 1.0) } else { ui.Color.srgb(242, 245, 250, 1.0) })
-        border_w: 1.0
-        border: .Some(if dark { ui.Color.srgb(70, 102, 168, 1.0) } else { ui.Color.srgb(120, 150, 200, 1.0) })
-    })
-    let match_hit_style = v.style(ui.Style {
-        pad: ui.Insets.xy(8.0, 4.0)
-        radius: 4.0
-        bg: .Some(if dark { ui.Color.srgb(66, 54, 22, 1.0) } else { ui.Color.srgb(254, 243, 199, 1.0) })
-        border_w: 1.0
-        border: .Some(ui.Color.srgb(217, 159, 34, 1.0))
-    })
-    let match_active_style = v.style(ui.Style {
-        pad: ui.Insets.xy(8.0, 4.0)
-        radius: 4.0
-        bg: .Some(if dark { ui.Color.srgb(104, 64, 18, 1.0) } else { ui.Color.srgb(253, 224, 71, 1.0) })
-        border_w: 2.0
-        border: .Some(ui.Color.srgb(245, 158, 11, 1.0))
-    })
-    let rule_style = v.style(ui.Style {
-        bg: .Some(if dark { ui.Color.srgb(46, 54, 70, 1.0) } else { ui.Color.srgb(206, 214, 226, 1.0) })
-    })
-
+    // Warm Blue Loading Transition Card (replaces abrupt page cuts)
     if active_tab.loading {
-        let p = if active_tab.loading_progress < 0.1 { 0.1 } else if active_tab.loading_progress > 0.98 { 0.98 } else { active_tab.loading_progress }
-        let pct = (p * 100.0 + 0.5).to_u64()
-        let stage = if active_tab.loading_stage.is_empty() { "Connecting..." } else { active_tab.loading_stage }
-        let track_st = v.style(ui.Style {
-            radius: 4.0
-            bg: .Some(if dark { ui.Color.srgb(28, 35, 50, 1.0) } else { ui.Color.srgb(225, 232, 242, 1.0) })
-        })
+        let prog = if active_tab.loading_progress < 0.12 {
+            0.12
+        } else if active_tab.loading_progress > 0.98 {
+            0.98
+        } else {
+            active_tab.loading_progress
+        }
+        let pct = (prog * 100.0 + 0.5).to_u64()
+        let stage = if active_tab.loading_stage.is_empty() { "Connecting over TLS 1.3..." } else { active_tab.loading_stage }
+        let card_st = v.style(blue_blood.theme.tokens.glass_card_style(p))
+        let lt_title_st = v.style(ui.Style { font: ui.Font.sized(19.0, 3u8), color: .Some(p.text_primary) })
+        let lt_sub_st = v.style(ui.Style { font: ui.Font.sized(12.5, 0u8), color: .Some(p.text_secondary) })
+        let track_st = v.style(ui.Style { corners: .Capsule, bg: .Some(p.surface_alt) })
         let bar_st = v.style(ui.Style {
-            radius: 4.0
-            bg: .Some(blue_blood.containers.accent_color(active_tab.container))
+            corners: .Capsule
+            bg: .Some(p.accent_hi)
+            gradient: .Some(ui.Gradient { from: p.accent, to: p.accent_hi, vertical: false, rim_alpha: 0.0 })
         })
-        let skel_st = v.style(ui.Style {
-            radius: 6.0
-            bg: .Some(if dark { ui.Color.srgb(26, 32, 46, 1.0) } else { ui.Color.srgb(232, 237, 246, 1.0) })
-        })
-        ui.kit.card_titled(
-            mut v,
-            "loading_transition_card",
-            "Loading $host...",
-            "$stage ($pct%) | $proto_label",
-            .Elevated,
-            theme,
-        ) { mut v =>
-            v.col("loading_body", ui.Box { gap: 14.0 }) { mut v =>
-                v.row("load_bar_track", ui.Box { style: track_st, w: .Fixed { pt: 520.0 }, h: .Fixed { pt: 6.0 } }) { mut v =>
-                    v.rect("load_bar_fill", ui.Box { style: bar_st, w: .Fixed { pt: 520.0 * p }, h: .Fixed { pt: 6.0 } })
+        let skel_st = v.style(ui.Style { corners: .Capsule, bg: .Some(p.surface_alt) })
+
+        v.col("loading_wrap", ui.Box { w: .Fill, pad: ui.Insets.xy(28.0, 36.0), align: .Center }) { mut v =>
+            v.col("loading_transition_card", ui.Box { style: card_st, w: .Fill, max_w: 760.0, gap: 16.0 }) { mut v =>
+                v.row("loading_hdr", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                    v.canvas_static("loading_bbb", ui.Size { w: 34.0, h: 34.0 }) { mut ctx =>
+                        blue_blood.theme.logo.draw_bbb_logo(mut ctx, 34.0, p.dark)
+                    }
+                    v.col("loading_txt", ui.Box { gap: 2.0 }) { mut v =>
+                        v.text("loading_t", "Loading $host...", lt_title_st)
+                        v.text("loading_s", "$stage ($pct%)  •  $proto_label", lt_sub_st)
+                    }
                 }
-                v.rect("skel_title", ui.Box { style: skel_st, w: .Fixed { pt: 360.0 }, h: .Fixed { pt: 22.0 } })
+                v.row("load_bar_track", ui.Box { style: track_st, w: .Fixed { pt: 680.0 }, h: .Fixed { pt: 6.0 } }) { mut v =>
+                    v.rect("load_bar_fill", ui.Box { style: bar_st, w: .Fixed { pt: 680.0 * prog }, h: .Fixed { pt: 6.0 } })
+                }
+                v.rect("skel_title", ui.Box { style: skel_st, w: .Fixed { pt: 340.0 }, h: .Fixed { pt: 20.0 } })
                 v.rect("skel_line_1", ui.Box { style: skel_st, w: .Fixed { pt: 640.0 }, h: .Fixed { pt: 12.0 } })
                 v.rect("skel_line_2", ui.Box { style: skel_st, w: .Fixed { pt: 580.0 }, h: .Fixed { pt: 12.0 } })
                 v.rect("skel_line_3", ui.Box { style: skel_st, w: .Fixed { pt: 460.0 }, h: .Fixed { pt: 12.0 } })
@@ -634,82 +802,134 @@ priv fn draw_external_viewport(
         return
     }
 
-    ui.kit.card_titled(
-        mut v,
-        "ext_viewport",
-        active_tab.title,
-        "$host | $proto_label | $mode_tag (~${doc.reading_minutes} min read)",
-        .Elevated,
-        theme,
-    ) { mut v =>
-        v.col("ext_body", ui.Box { gap: 10.0 }) { mut v =>
+    // Hoist semantic Warm Blue reading typography styles once per frame
+    let page_title_st = v.style(ui.Style { font: ui.Font.sized(26.0 * z, 3u8), color: .Some(p.text_primary) })
+    let meta_st = v.style(ui.Style { font: ui.Font.sized(12.5, 0u8), color: .Some(p.text_muted) })
+    let h1_style = v.style(ui.Style { font: ui.Font.sized(23.0 * z, 3u8), color: .Some(p.text_primary) })
+    let h2_style = v.style(ui.Style { font: ui.Font.sized(18.5 * z, 2u8), color: .Some(p.text_primary) })
+    let h3_style = v.style(ui.Style { font: ui.Font.sized(16.0 * z, 2u8), color: .Some(p.accent_hi) })
+    let body_style = v.style(ui.Style { font: ui.Font.sized(14.5 * z, 0u8), color: .Some(p.text_secondary) })
+    let link_btn_st = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 4.0)
+        corners: .Rounded
+        radius: 6.0
+        hover_bg: .Some(p.accent_tint)
+        pressed_bg: .Some(p.pressed_bg)
+        color: .Some(p.accent_hi)
+        hover_color: .Some(p.text_primary)
+        font: ui.Font.sized(14.0 * z, 1u8)
+    })
+    let code_box_style = v.style(ui.Style {
+        pad: ui.Insets.xy(14.0, 10.0)
+        corners: .Rounded
+        radius: 8.0
+        bg: .Some(p.surface_alt)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+    })
+    let code_text_style = v.style(ui.Style {
+        font: ui.Font.sized(13.0 * z, 4u8)
+        color: .Some(if p.dark { ui.Color.srgb(142, 224, 240, 1.0) } else { ui.Color.srgb(20, 86, 128, 1.0) })
+    })
+    let canvas_frame_style = v.style(ui.Style {
+        corners: .Rounded
+        radius: 10.0
+        bg: .Some(p.surface_bg)
+        border_w: 1.0
+        border: .Some(p.border_strong)
+    })
+    let quote_box_style = v.style(ui.Style {
+        pad: ui.Insets.xy(14.0, 10.0)
+        corners: .Rounded
+        radius: 8.0
+        bg: .Some(p.surface_alt)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+    })
+    let quote_bar_style = v.style(ui.Style { corners: .Capsule, bg: .Some(p.accent_hi) })
+    let match_hit_style = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 4.0)
+        corners: .Rounded
+        radius: 6.0
+        bg: .Some(if p.dark { ui.Color.srgb(66, 54, 22, 1.0) } else { ui.Color.srgb(254, 243, 199, 1.0) })
+        border_w: 1.0
+        border: .Some(p.warm_gold)
+    })
+    let match_active_style = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 4.0)
+        corners: .Rounded
+        radius: 6.0
+        bg: .Some(if p.dark { ui.Color.srgb(104, 64, 18, 1.0) } else { ui.Color.srgb(253, 224, 71, 1.0) })
+        border_w: 2.0
+        border: .Some(p.warn_amber)
+    })
+    let rule_style = v.style(ui.Style { bg: .Some(p.border_subtle) })
+    let prim_st = v.style(blue_blood.theme.tokens.primary_pill_style(p))
+    let ghost_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
+
+    // Full-Bleed Warm Reading Canvas (NO boxed gray card_titled cage!)
+    v.col("ext_viewport", ui.Box {
+        w: .Fill
+        pad: ui.Insets { left: 32.0, top: 24.0, right: 32.0, bottom: 48.0 }
+        align: .Center
+    }) { mut v =>
+        v.col("ext_body", ui.Box { w: .Fill, max_w: 880.0, gap: 12.0 }) { mut v =>
             let _ = active_tab.layout.hit_test_link(active_tab.dom, 0.0, 0.0)
-            v.row("ext_controls", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                ui.kit.button(
-                    mut v,
-                    "ext_reader_btn",
-                    if active_tab.reader_mode { "Exit Reader" } else { "Reader" },
-                    ui.kit.ButtonStyle { kind: if active_tab.reader_mode { .Primary } else { .Ghost }, size: .Sm },
-                    theme,
-                    .ToggleReaderMode,
-                )
-                ui.kit.button(
-                    mut v,
-                    "ext_save_btn",
-                    "Save to List",
-                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                    theme,
-                    .ToggleReadingListActive,
-                )
-                ui.kit.button(
-                    mut v,
-                    "ext_zoom_out",
-                    "-",
-                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                    theme,
-                    .ZoomOut,
-                )
-                ui.kit.button(
-                    mut v,
-                    "ext_zoom_reset",
-                    "$zoom_pct%",
-                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                    theme,
-                    .ZoomReset,
-                )
-                ui.kit.button(
-                    mut v,
-                    "ext_zoom_in",
-                    "+",
-                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                    theme,
-                    .ZoomIn,
-                )
+            v.row("ext_header_row", ui.Box { w: .Fill, gap: 12.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.col("ext_title_col", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    v.text("ext_title", active_tab.title, page_title_st)
+                    v.text("ext_meta", "$host  •  $proto_label  •  $mode_tag (~${doc.reading_minutes} min read)", meta_st)
+                }
+                v.row("ext_controls", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                    v.button_box(
+                        "ext_reader_btn",
+                        if active_tab.reader_mode { "Exit Reader" } else { "Reader" },
+                        .Hug,
+                        .Fixed { pt: 28.0 },
+                        if active_tab.reader_mode { prim_st } else { ghost_st },
+                        .ToggleReaderMode,
+                    )
+                    v.button_box("ext_save_btn", "Save", .Hug, .Fixed { pt: 28.0 }, ghost_st, .ToggleReadingListActive)
+                    v.button_box("ext_zoom_out", "-", .Fixed { pt: 28.0 }, .Fixed { pt: 28.0 }, ghost_st, .ZoomOut)
+                    v.button_box("ext_zoom_reset", "$zoom_pct%", .Hug, .Fixed { pt: 28.0 }, ghost_st, .ZoomReset)
+                    v.button_box("ext_zoom_in", "+", .Fixed { pt: 28.0 }, .Fixed { pt: 28.0 }, ghost_st, .ZoomIn)
+                }
             }
+            v.rect("ext_hdr_rule", ui.Box { style: rule_style, w: .Fill, h: .Fixed { pt: 1.0 } })
 
             if active_tab.canvas_view && !active_tab.layout.boxes.is_empty() {
                 let dl = blue_blood.paint.display_list.build_display_list(active_tab.layout, 0.0, 360.0)
                 let cmd_count = dl.cmds.len()
                 let culled_count = dl.culled_count
-                v.label("GPU DisplayList Preview (960x360 @ $zoom_pct%): $cmd_count paint cmds | $culled_count offscreen boxes culled | Cosmetic ads hidden: ${active_tab.styles.cosmetic_hidden_count}")
+                v.text(
+                    "ext_canvas_meta",
+                    "GPU DisplayList Preview (960x360 @ $zoom_pct%): $cmd_count cmds  •  $culled_count offscreen culled  •  Cosmetic ads hidden: ${active_tab.styles.cosmetic_hidden_count}",
+                    meta_st,
+                )
                 v.canvas_static_styled(
                     "css_layout_canvas",
-                    ui.Size { w: 960.0, h: 360.0 },
+                    ui.Size { w: 880.0, h: 360.0 },
                     canvas_frame_style,
                 ) { mut ctx =>
-                    blue_blood.paint.display_list.paint_to_canvas(dl, mut ctx, 960.0, 360.0)
+                    blue_blood.paint.display_list.paint_to_canvas(dl, mut ctx, 880.0, 360.0)
                 }
             }
 
             if active_tab.reader_mode && doc.stripped_boilerplate > 0 {
-                v.label("Speedreader stripped ${doc.stripped_boilerplate} nav/sidebar/footer boilerplate region(s).")
+                draw_badge(
+                    mut v,
+                    "ext_sr_badge",
+                    "Speedreader stripped ${doc.stripped_boilerplate} nav/sidebar boilerplate region(s)",
+                    p,
+                    p.secure_green,
+                )
             }
 
             if doc.blocks.is_empty() {
-                v.label("Resolved Target URL: ${active_tab.url}")
-                v.label(active_tab.page_buffer)
+                v.text("ext_raw_url", "Resolved Target URL: ${active_tab.url}", meta_st)
+                v.text("ext_raw_buf", active_tab.page_buffer, body_style)
             } else {
-                v.col("dom_blocks_col", ui.Box { gap: 8.0 }) { mut v =>
+                v.col("dom_blocks_col", ui.Box { w: .Fill, gap: 9.0 }) { mut v =>
                     for i in 0..doc.blocks.len() {
                         let is_active_hit = match active_match_idx {
                             .Some(a_idx) => a_idx == i
@@ -733,7 +953,7 @@ priv fn draw_external_viewport(
                                 } else {
                                     h3_style
                                 }
-                                v.col("blk_h_$i", ui.Box { style: wrap_style }) { mut v =>
+                                v.col("blk_h_$i", ui.Box { style: wrap_style, pad: ui.Insets { top: 6.0 } }) { mut v =>
                                     v.text("blk_ht_$i", doc.blocks[i].text, st)
                                 }
                             }
@@ -743,29 +963,30 @@ priv fn draw_external_viewport(
                                 }
                             }
                             .ListItem => {
-                                v.col("blk_li_$i", ui.Box { style: wrap_style, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-                                    v.text("blk_lit_$i", "* ${doc.blocks[i].text}", body_style)
+                                v.col("blk_li_$i", ui.Box { style: wrap_style, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+                                    v.text("blk_lit_$i", "•  ${doc.blocks[i].text}", body_style)
                                 }
                             }
                             .CodeBlock => {
-                                v.col("blk_pre_$i", ui.Box { style: if is_hit { wrap_style } else { code_box_style } }) { mut v =>
+                                v.col("blk_pre_$i", ui.Box { style: if is_hit { wrap_style } else { code_box_style }, w: .Fill }) { mut v =>
                                     v.text("blk_pret_$i", doc.blocks[i].text, code_text_style)
                                 }
                             }
                             .Quote => {
-                                v.col("blk_q_$i", ui.Box { style: if is_hit { wrap_style } else { quote_box_style } }) { mut v =>
-                                    v.text("blk_qt_$i", "\"${doc.blocks[i].text}\"", body_style)
+                                v.row("blk_q_$i", ui.Box { style: if is_hit { wrap_style } else { quote_box_style }, w: .Fill, gap: 10.0 }) { mut v =>
+                                    v.rect("blk_qbar_$i", ui.Box { style: quote_bar_style, w: .Fixed { pt: 3.0 }, h: .Fill })
+                                    v.text("blk_qt_$i", doc.blocks[i].text, body_style)
                                 }
                             }
                             .Link => {
                                 let target = doc.blocks[i].href.clone()
                                 v.row("blk_a_$i", ui.Box { style: wrap_style, gap: 6.0, align: .Center }) { mut v =>
-                                    ui.kit.button(
-                                        mut v,
+                                    v.button_box(
                                         "blk_abtn_$i",
-                                        "-> ${doc.blocks[i].text}",
-                                        ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                                        theme,
+                                        doc.blocks[i].text,
+                                        .Hug,
+                                        .Hug,
+                                        link_btn_st,
                                         .QuickNavigate { raw: target },
                                     )
                                 }
@@ -773,14 +994,14 @@ priv fn draw_external_viewport(
                             .ImageAlt => {
                                 let img_url = doc.blocks[i].href.clone()
                                 v.row("blk_img_$i", ui.Box { style: wrap_style, gap: 8.0, align: .Center }) { mut v =>
-                                    ui.kit.badge(mut v, "blk_imgb_$i", "IMG: ${doc.blocks[i].text}", .Neutral, theme)
+                                    draw_badge(mut v, "blk_imgb_$i", "IMAGE: ${doc.blocks[i].text}", p, p.text_secondary)
                                     if !img_url.is_empty() {
-                                        ui.kit.button(
-                                            mut v,
+                                        v.button_box(
                                             "blk_imgbtn_$i",
-                                            "Open Image URL",
-                                            ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                                            theme,
+                                            "Open Image Source",
+                                            .Hug,
+                                            .Fixed { pt: 26.0 },
+                                            link_btn_st,
                                             .QuickNavigate { raw: img_url },
                                         )
                                     }
@@ -797,85 +1018,63 @@ priv fn draw_external_viewport(
     }
 }
 
-/// Compact secondary pane renderer for side-by-side Split View (uses isolated `sec_` UI keys).
+/// Compact Warm Blue secondary pane renderer for side-by-side Split View (isolated `sec_` UI keys).
 pub fn draw_split_secondary(
     tab: blue_blood.tabs.Tab,
     tab_index: u64,
     theme: ui.tokens.Theme,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
-    let dark = theme is .Dark
-    let body_st = v.style(ui.Style {
-        font: ui.Font.sized(13.5, 0u8)
-        color: .Some(if dark { ui.Color.srgb(212, 219, 232, 1.0) } else { ui.Color.srgb(32, 38, 48, 1.0) })
+    let p = blue_blood.theme.tokens.ThemePalette.of(theme is .Dark)
+    let title_st = v.style(ui.Style { font: ui.Font.sized(18.0, 3u8), color: .Some(p.text_primary) })
+    let url_st = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(p.text_muted) })
+    let head_st = v.style(ui.Style { font: ui.Font.sized(16.5, 2u8), color: .Some(p.text_primary) })
+    let body_st = v.style(ui.Style { font: ui.Font.sized(13.5, 0u8), color: .Some(p.text_secondary) })
+    let sec_st = v.style(blue_blood.theme.tokens.secondary_pill_style(p))
+    let ghost_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
+    let link_st = v.style(ui.Style {
+        pad: ui.Insets.xy(6.0, 3.0)
+        corners: .Rounded
+        radius: 6.0
+        hover_bg: .Some(p.accent_tint)
+        color: .Some(p.accent_hi)
+        font: ui.Font.sized(13.5, 1u8)
     })
-    let head_st = v.style(ui.Style {
-        font: ui.Font.sized(18.0, 2u8)
-        color: .Some(if dark { ui.Color.srgb(240, 245, 255, 1.0) } else { ui.Color.srgb(18, 24, 34, 1.0) })
-    })
-    ui.kit.card_titled(
-        mut v,
-        "sec_pane_card",
-        tab.title,
-        tab.url,
-        .Elevated,
-        theme,
-    ) { mut v =>
-        v.col("sec_pane_body", ui.Box { gap: 8.0 }) { mut v =>
-            v.row("sec_pane_actions", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                ui.kit.button(
-                    mut v,
-                    "sec_focus_btn",
-                    "Focus",
-                    ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
-                    theme,
-                    .SwitchTab { index: tab_index },
-                )
-                ui.kit.button(
-                    mut v,
-                    "sec_swap_btn",
-                    "Swap Panes",
-                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                    theme,
-                    .SwapSplitPanes,
-                )
-                ui.kit.button(
-                    mut v,
-                    "sec_close_btn",
-                    "Close Split",
-                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                    theme,
-                    .ToggleSplitView,
-                )
+    let hr_st = v.style(ui.Style { bg: .Some(p.border_subtle) })
+
+    v.col("sec_pane_card", ui.Box { w: .Fill, pad: ui.Insets.all(20.0), gap: 10.0 }) { mut v =>
+        v.row("sec_pane_hdr", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.col("sec_pane_titles", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.text("sec_t", tab.title, title_st)
+                v.text("sec_u", tab.url, url_st)
             }
-            if tab.doc_view.blocks.is_empty() {
-                v.label(if tab.page_buffer.is_empty() { tab.url } else { tab.page_buffer })
-            } else {
-                let lim = if tab.doc_view.blocks.len() > 60 { 60 } else { tab.doc_view.blocks.len() }
-                for i in 0..lim {
-                    match tab.doc_view.blocks[i].kind {
-                        .Heading { .. } => v.text("sec_h_$i", tab.doc_view.blocks[i].text, head_st)
-                        .Link => {
-                            let target = tab.doc_view.blocks[i].href.clone()
-                            ui.kit.button(
-                                mut v,
-                                "sec_a_$i",
-                                "-> ${tab.doc_view.blocks[i].text}",
-                                ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                                theme,
-                                .QuickNavigate { raw: target },
-                            )
-                        }
-                        .Divider => ()
-                        _ => v.text("sec_t_$i", tab.doc_view.blocks[i].text, body_st)
+            v.row("sec_pane_actions", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                v.button_box("sec_focus_btn", "Focus", .Hug, .Fixed { pt: 26.0 }, sec_st, .SwitchTab { index: tab_index })
+                v.button_box("sec_swap_btn", "Swap", .Hug, .Fixed { pt: 26.0 }, ghost_st, .SwapSplitPanes)
+                v.button_box("sec_close_btn", "Close", .Hug, .Fixed { pt: 26.0 }, ghost_st, .ToggleSplitView)
+            }
+        }
+        v.rect("sec_hr", ui.Box { style: hr_st, w: .Fill, h: .Fixed { pt: 1.0 } })
+        if tab.doc_view.blocks.is_empty() {
+            v.text("sec_empty", if tab.page_buffer.is_empty() { tab.url } else { tab.page_buffer }, body_st)
+        } else {
+            let lim = if tab.doc_view.blocks.len() > 60 { 60 } else { tab.doc_view.blocks.len() }
+            for i in 0..lim {
+                match tab.doc_view.blocks[i].kind {
+                    .Heading { .. } => v.text("sec_h_$i", tab.doc_view.blocks[i].text, head_st)
+                    .Link => {
+                        let target = tab.doc_view.blocks[i].href.clone()
+                        v.button_box("sec_a_$i", tab.doc_view.blocks[i].text, .Hug, .Hug, link_st, .QuickNavigate { raw: target })
                     }
+                    .Divider => v.rect("sec_d_$i", ui.Box { style: hr_st, w: .Fill, h: .Fixed { pt: 1.0 } })
+                    _ => v.text("sec_t_$i", tab.doc_view.blocks[i].text, body_st)
                 }
             }
         }
     }
 }
 
-/// Render the active tab's content pane (either zero-JS `blood://` native page or external target card).
+/// Render the active tab's Warm Blue content pane (zero-JS `blood://` pages or full-bleed external view).
 pub fn draw_viewport(
     tabs: blue_blood.tabs.TabManager,
     discarder: blue_blood.discarder.IdleDiscarder,
@@ -887,6 +1086,7 @@ pub fn draw_viewport(
     bookmarks: [blue_blood.msg.BookmarkItem],
     persistent_history: [blue_blood.storage.history.HistoryRecord],
     downloads: [blue_blood.storage.downloads.DownloadRecord],
+    omnibox_text: str,
     engine: blue_blood.url_util.SearchEngine,
     theme: ui.tokens.Theme,
     mut v: ui.View<blue_blood.msg.Msg>,
@@ -894,22 +1094,23 @@ pub fn draw_viewport(
     if tabs.active_index >= tabs.tabs.len() {
         return
     }
+    let p = blue_blood.theme.tokens.ThemePalette.of(theme is .Dark)
     let idx = tabs.active_index
     match tabs.tabs[idx].kind {
         .Internal { route } => {
             match route {
-                .NewTab => draw_newtab(tabs, engine, theme, mut v)
-                .Memory => draw_memory_page(tabs, discarder, http_cache, media_cache, blocker, theme, mut v)
-                .Shields => draw_shields_page(tabs.tabs[idx], https_up, blocker, theme, mut v)
-                .History => draw_history_page(tabs.tabs[idx], tabs.closed_tabs.len(), persistent_history, theme, mut v)
-                .Bookmarks => draw_bookmarks_page(bookmarks, theme, mut v)
-                .Shortcuts => draw_shortcuts_page(theme, mut v)
-                .Downloads => draw_downloads_page(downloads, theme, mut v)
-                .About | .Unknown => draw_about_page(theme, mut v)
+                .NewTab => draw_newtab(tabs, omnibox_text, engine, p, mut v)
+                .Memory => draw_memory_page(tabs, discarder, http_cache, media_cache, blocker, p, mut v)
+                .Shields => draw_shields_page(tabs.tabs[idx], https_up, blocker, p, mut v)
+                .History => draw_history_page(tabs.tabs[idx], tabs.closed_tabs.len(), persistent_history, p, mut v)
+                .Bookmarks => draw_bookmarks_page(bookmarks, p, mut v)
+                .Shortcuts => draw_shortcuts_page(p, mut v)
+                .Downloads => draw_downloads_page(downloads, p, mut v)
+                .About | .Unknown => draw_about_page(p, mut v)
             }
         }
         .HttpUrl { .. } | .SearchQuery => {
-            draw_external_viewport(tabs.tabs[idx], find_state, engine, theme, mut v)
+            draw_external_viewport(tabs.tabs[idx], find_state, engine, p, mut v)
         }
     }
 }

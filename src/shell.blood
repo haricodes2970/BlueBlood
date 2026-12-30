@@ -1193,6 +1193,7 @@ pub fn draw(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
                         s.bookmarks.view_of(),
                         s.persistent_history.view_of(),
                         s.downloads.view_of(),
+                        s.omnibox_text,
                         s.search_engine,
                         s.theme(),
                         mut v,
