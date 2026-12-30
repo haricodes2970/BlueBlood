@@ -243,8 +243,12 @@ priv fn apply_ua_defaults(mut st: ComputedStyle, node: blue_blood.dom.tree.DomNo
             st.display = .Inline
             st.font_bold = true
         }
-        .Span | .Em | .Code | .Img | .Br => {
+        .Span | .Em | .Code | .Img | .Br | .Input | .Button | .Label => {
             st.display = .Inline
+        }
+        .Th | .Summary => {
+            st.display = .Block
+            st.font_bold = true
         }
         .Hr => {
             st.display = .Block

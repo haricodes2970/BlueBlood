@@ -41,6 +41,20 @@ pub enum TagKind {
     Img
     Strong
     Em
+    Form
+    Input
+    Button
+    Label
+    Table
+    Thead
+    Tbody
+    Tr
+    Th
+    Td
+    Details
+    Summary
+    Figure
+    Figcaption
     Unknown
 }
 
@@ -65,6 +79,10 @@ pub struct DomNode {
     pub id_attr: str
     pub class_attr: str
     pub style_attr: str
+    pub name_attr: str = ""
+    pub value_attr: str = ""
+    pub input_type: str = ""
+    pub placeholder: str = ""
 }
 
 /// Zero-GC, flat `u32` index-arena DOM tree owned by a single browser tab.
@@ -235,7 +253,7 @@ pub fn DomTree.estimated_bytes(t: DomTree) -> u64 {
         sum += 24 + u.len()
     }
     for node in t.nodes {
-        sum += 144 + node.text.len() + node.href.len() + node.id_attr.len() + node.class_attr.len() + node.style_attr.len()
+        sum += 144 + node.text.len() + node.href.len() + node.id_attr.len() + node.class_attr.len() + node.style_attr.len() + node.name_attr.len() + node.value_attr.len() + node.input_type.len() + node.placeholder.len()
     }
     sum
 }

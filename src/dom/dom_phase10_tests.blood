@@ -1,0 +1,51 @@
+namespace blue_blood.dom.dom_phase10_tests
+
+test "HTML5 Arena DOM parses form, input, button, table, and details tags with resolved action and attributes" {
+    let raw: [u8] = """
+<!doctype html>
+<html>
+  <body>
+    <form id="search-form" action="/search">
+      <input type="search" name="q" value="blood" placeholder="Search docs...">
+      <button type="submit">Go</button>
+    </form>
+    <table>
+      <thead><tr><th>Engine</th><th>RAM</th></tr></thead>
+      <tbody><tr><td>BlueBlood</td><td>178 MB</td></tr></tbody>
+    </table>
+    <details>
+      <summary>Release Notes</summary>
+      <p>Zero-GC HTML forms and tables.</p>
+    </details>
+  </body>
+</html>
+"""
+    let dom = blue_blood.dom.html_parser.parse_html(raw, "https://blood-lang.org/docs/index.html")
+    let found_form: bool = false
+    let found_input: bool = false
+    let found_table: bool = false
+    let found_th: bool = false
+    let found_details: bool = false
+    for node in dom.nodes {
+        if node.kind is .Element { tag } {
+            match tag {
+                .Form => {
+                    assert node.href == "https://blood-lang.org/search"
+                    found_form = true
+                }
+                .Input => {
+                    assert node.input_type == "search"
+                    assert node.name_attr == "q"
+                    assert node.value_attr == "blood"
+                    assert node.placeholder == "Search docs..."
+                    found_input = true
+                }
+                .Table => found_table = true
+                .Th => found_th = true
+                .Details => found_details = true
+                _ => ()
+            }
+        }
+    }
+    assert found_form && found_input && found_table && found_th && found_details
+}

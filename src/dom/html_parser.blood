@@ -68,6 +68,20 @@ priv fn classify_tag(name: str) -> blue_blood.dom.tree.TagKind {
         "img" => .Img
         "strong" | "b" => .Strong
         "em" | "i" => .Em
+        "form" => .Form
+        "input" => .Input
+        "button" => .Button
+        "label" => .Label
+        "table" => .Table
+        "thead" => .Thead
+        "tbody" => .Tbody
+        "tr" => .Tr
+        "th" => .Th
+        "td" => .Td
+        "details" => .Details
+        "summary" => .Summary
+        "figure" => .Figure
+        "figcaption" => .Figcaption
         _ => .Unknown
     }
 }
@@ -370,6 +384,11 @@ priv struct ParsedAttrs {
     src_attr: str
     alt_attr: str
     rel_attr: str
+    action_attr: str
+    name_attr: str
+    value_attr: str
+    type_attr: str
+    placeholder_attr: str
     self_closing: bool
     next_pos: u64
 }
@@ -388,6 +407,11 @@ priv fn parse_tag_attrs(
     let src_attr: str = ""
     let alt_attr: str = ""
     let rel_attr: str = ""
+    let action_attr: str = ""
+    let name_attr: str = ""
+    let value_attr: str = ""
+    let type_attr: str = ""
+    let placeholder_attr: str = ""
     let self_closing: bool = false
     let pos: u64 = start
 
@@ -455,6 +479,11 @@ priv fn parse_tag_attrs(
             "src" => src_attr = move val_str
             "alt" => alt_attr = move val_str
             "rel" => rel_attr = move val_str
+            "action" => action_attr = move val_str
+            "name" => name_attr = move val_str
+            "value" => value_attr = move val_str
+            "type" => type_attr = move val_str
+            "placeholder" => placeholder_attr = move val_str
             _ => ()
         }
     }
@@ -467,6 +496,11 @@ priv fn parse_tag_attrs(
         src_attr
         alt_attr
         rel_attr
+        action_attr
+        name_attr
+        value_attr
+        type_attr
+        placeholder_attr
         self_closing
         next_pos: pos
     }
@@ -617,6 +651,12 @@ pub fn parse_html(data: [u8], base_url: str) -> blue_blood.dom.tree.DomTree {
 
                 let resolved_href = if tag_kind is .A && !attrs.href_attr.is_empty() {
                     resolve_relative_url(base_url, attrs.href_attr)
+                } else if tag_kind is .Form {
+                    if !attrs.action_attr.is_empty() {
+                        resolve_relative_url(base_url, attrs.action_attr)
+                    } else {
+                        ""
+                    }
                 } else if tag_kind is .Img && !attrs.src_attr.is_empty() {
                     let img_u = resolve_relative_url(base_url, attrs.src_attr)
                     push_unique_http_url(mut dom.image_urls, img_u, MAX_IMAGE_SUBRESOURCES)
@@ -633,11 +673,24 @@ pub fn parse_html(data: [u8], base_url: str) -> blue_blood.dom.tree.DomTree {
                     resolved_href,
                 )
                 if node_id != blue_blood.dom.tree.NO_NODE {
+                    let nix = node_id.to_u64()
                     if !attrs.style_attr.is_empty() {
-                        dom.nodes[node_id.to_u64()].style_attr = attrs.style_attr
+                        dom.nodes[nix].style_attr = attrs.style_attr
                     }
                     if tag_kind is .Img && !attrs.alt_attr.is_empty() {
-                        dom.nodes[node_id.to_u64()].text = attrs.alt_attr
+                        dom.nodes[nix].text = attrs.alt_attr
+                    }
+                    if !attrs.name_attr.is_empty() {
+                        dom.nodes[nix].name_attr = attrs.name_attr
+                    }
+                    if !attrs.value_attr.is_empty() {
+                        dom.nodes[nix].value_attr = attrs.value_attr
+                    }
+                    if !attrs.type_attr.is_empty() {
+                        dom.nodes[nix].input_type = attrs.type_attr
+                    }
+                    if !attrs.placeholder_attr.is_empty() {
+                        dom.nodes[nix].placeholder = attrs.placeholder_attr
                     }
                 }
 

@@ -150,6 +150,20 @@ priv fn tag_from_css_name(name: str) -> Option<blue_blood.dom.tree.TagKind> {
         "hr" => .Some(.Hr)
         "strong" | "b" => .Some(.Strong)
         "em" | "i" => .Some(.Em)
+        "form" => .Some(.Form)
+        "input" => .Some(.Input)
+        "button" => .Some(.Button)
+        "label" => .Some(.Label)
+        "table" => .Some(.Table)
+        "thead" => .Some(.Thead)
+        "tbody" => .Some(.Tbody)
+        "tr" => .Some(.Tr)
+        "th" => .Some(.Th)
+        "td" => .Some(.Td)
+        "details" => .Some(.Details)
+        "summary" => .Some(.Summary)
+        "figure" => .Some(.Figure)
+        "figcaption" => .Some(.Figcaption)
         _ => .None
     }
 }
