@@ -1,0 +1,37 @@
+namespace blue_blood.split_side_tests
+
+test "SplitViewState toggles, resolves secondary tab, and swaps active pane cleanly" {
+    let mgr = blue_blood.tabs.TabManager.new()
+    let _ = mgr.open_tab(blue_blood.url_util.resolve_omnibox("https://blood-lang.org", .BraveSearch), .Work)
+    assert mgr.active_index == 1
+
+    let sv = blue_blood.split_view.SplitViewState.new()
+    assert !sv.enabled
+    assert sv.toggle(mgr)
+    assert sv.enabled
+    assert sv.resolve_secondary_index(mgr) == .Some(0)
+
+    assert sv.swap_with_active(mut mgr)
+    assert mgr.active_index == 0
+    assert sv.resolve_secondary_index(mgr) == .Some(1)
+
+    assert !sv.toggle(mgr)
+    assert !sv.enabled
+}
+
+test "SidePanelState switches tabs and toggles Reading List items without duplicates" {
+    let sp = blue_blood.side_panel.SidePanelState.new()
+    assert !sp.open
+    assert sp.toggle()
+    assert sp.open
+
+    sp.select(.ReadingList)
+    assert sp.active_tab == .ReadingList
+    assert sp.toggle_reading_item("Blood Docs", "https://blood-lang.org")
+    assert sp.has_url("https://blood-lang.org")
+    assert sp.reading_list.len() == 1
+
+    assert !sp.toggle_reading_item("Blood Docs", "https://blood-lang.org")
+    assert !sp.has_url("https://blood-lang.org")
+    assert sp.reading_list.is_empty()
+}

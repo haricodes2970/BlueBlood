@@ -398,6 +398,12 @@ priv fn draw_shortcuts_page(theme: ui.tokens.Theme, mut v: ui.View<blue_blood.ms
                 ui.kit.kbd(mut v, "k_zr", "Ctrl+0", theme)
                 v.label("Reset Zoom (100%)")
             }
+            v.row("kr_6", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                ui.kit.kbd(mut v, "k_sv", "Ctrl+Shift+S", theme)
+                v.label("Toggle Split View")
+                ui.kit.kbd(mut v, "k_sp", "Ctrl+Shift+P", theme)
+                v.label("Toggle Side Panel")
+            }
         }
     }
 }
@@ -415,7 +421,7 @@ priv fn draw_about_or_downloads(
     let sub = if route is .Downloads {
         "Streaming SHA-256 verified downloads wire in Phase 6 (bsqlite + ui.desktop)."
     } else {
-        "Blue Blood v0.4.0 (Phase 4 CSS Cascade, Box/Flex Layout & Paint) | Blood 0.0.27 | Linux x86_64 Native pkg/ui | Zero-GC"
+        "Blue Blood v0.5.0 (Phase 5 Auto-Sleep Tabs, Multi-Account Containers, Split View & Side Panel) | Blood 0.0.27 | Linux x86_64 Native pkg/ui | Zero-GC"
     }
     ui.kit.card_titled(mut v, "about_card", heading, sub, .Elevated, theme) { mut v =>
         v.col("about_body", ui.Box { gap: 6.0 }) { mut v =>
@@ -509,46 +515,28 @@ priv fn draw_external_viewport(
         mut v,
         "ext_viewport",
         active_tab.title,
-        "$proto_label | Host: $host | Mode: $mode_tag | ${doc.word_count} words (~${doc.reading_minutes} min read)",
+        "$host | $proto_label | $mode_tag (~${doc.reading_minutes} min read)",
         .Elevated,
         theme,
     ) { mut v =>
         v.col("ext_body", ui.Box { gap: 10.0 }) { mut v =>
-            v.row("ext_badges", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                ui.kit.badge(
-                    mut v,
-                    "ext_sh",
-                    if active_tab.shields_up { "Shields UP" } else { "Shields DOWN" },
-                    if active_tab.shields_up { .Ok } else { .Warn },
-                    theme,
-                )
-                ui.kit.badge(mut v, "ext_cont", active_tab.container.label(), .Accent, theme)
-                let _ = active_tab.layout.hit_test_link(active_tab.dom, 0.0, 0.0)
-                ui.kit.badge(mut v, "ext_dom", "DOM: ${active_tab.dom.node_count()} | CSS: ${active_tab.styles.rule_count} | Boxes: ${active_tab.layout.boxes.len()} (Flex ${active_tab.layout.flex_containers})", .Link, theme)
-                ui.kit.badge(mut v, "ext_ram", "${active_tab.estimated_bytes()} B resident", .Neutral, theme)
+            let _ = active_tab.layout.hit_test_link(active_tab.dom, 0.0, 0.0)
+            v.row("ext_controls", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                 ui.kit.button(
                     mut v,
                     "ext_reader_btn",
-                    if active_tab.reader_mode { "Exit Speedreader" } else { "Speedreader Mode" },
-                    ui.kit.ButtonStyle { kind: if active_tab.reader_mode { .Primary } else { .Secondary }, size: .Sm },
+                    if active_tab.reader_mode { "Exit Reader" } else { "Reader" },
+                    ui.kit.ButtonStyle { kind: if active_tab.reader_mode { .Primary } else { .Ghost }, size: .Sm },
                     theme,
                     .ToggleReaderMode,
                 )
                 ui.kit.button(
                     mut v,
-                    "ext_find_btn",
-                    "Find (Ctrl+F)",
+                    "ext_save_btn",
+                    "Save to List",
                     ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
                     theme,
-                    .ToggleFindBar,
-                )
-                ui.kit.button(
-                    mut v,
-                    "ext_canvas_btn",
-                    if active_tab.canvas_view { "CSS Canvas: ON" } else { "CSS Canvas" },
-                    ui.kit.ButtonStyle { kind: if active_tab.canvas_view { .Primary } else { .Ghost }, size: .Sm },
-                    theme,
-                    .ToggleLayoutCanvasView,
+                    .ToggleReadingListActive,
                 )
                 ui.kit.button(
                     mut v,
@@ -682,24 +670,83 @@ priv fn draw_external_viewport(
                     }
                 }
             }
+        }
+    }
+}
 
-            v.row("ext_nav_helpers", ui.Box { gap: 8.0 }) { mut v =>
+/// Compact secondary pane renderer for side-by-side Split View (uses isolated `sec_` UI keys).
+pub fn draw_split_secondary(
+    tab: blue_blood.tabs.Tab,
+    tab_index: u64,
+    theme: ui.tokens.Theme,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    let dark = theme is .Dark
+    let body_st = v.style(ui.Style {
+        font: ui.Font.sized(13.5, 0u8)
+        color: .Some(if dark { ui.Color.srgb(212, 219, 232, 1.0) } else { ui.Color.srgb(32, 38, 48, 1.0) })
+    })
+    let head_st = v.style(ui.Style {
+        font: ui.Font.sized(18.0, 2u8)
+        color: .Some(if dark { ui.Color.srgb(240, 245, 255, 1.0) } else { ui.Color.srgb(18, 24, 34, 1.0) })
+    })
+    ui.kit.card_titled(
+        mut v,
+        "sec_pane_card",
+        tab.title,
+        tab.url,
+        .Elevated,
+        theme,
+    ) { mut v =>
+        v.col("sec_pane_body", ui.Box { gap: 8.0 }) { mut v =>
+            v.row("sec_pane_actions", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                 ui.kit.button(
                     mut v,
-                    "ext_back_home",
-                    "Return to blood://newtab",
+                    "sec_focus_btn",
+                    "Focus",
                     ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
                     theme,
-                    .GoHome,
+                    .SwitchTab { index: tab_index },
                 )
                 ui.kit.button(
                     mut v,
-                    "ext_open_mem",
-                    "Inspect in blood://memory",
+                    "sec_swap_btn",
+                    "Swap Panes",
                     ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
                     theme,
-                    .QuickNavigate { raw: "blood://memory" },
+                    .SwapSplitPanes,
                 )
+                ui.kit.button(
+                    mut v,
+                    "sec_close_btn",
+                    "Close Split",
+                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+                    theme,
+                    .ToggleSplitView,
+                )
+            }
+            if tab.doc_view.blocks.is_empty() {
+                v.label(if tab.page_buffer.is_empty() { tab.url } else { tab.page_buffer })
+            } else {
+                let lim = if tab.doc_view.blocks.len() > 60 { 60 } else { tab.doc_view.blocks.len() }
+                for i in 0..lim {
+                    match tab.doc_view.blocks[i].kind {
+                        .Heading { .. } => v.text("sec_h_$i", tab.doc_view.blocks[i].text, head_st)
+                        .Link => {
+                            let target = tab.doc_view.blocks[i].href.clone()
+                            ui.kit.button(
+                                mut v,
+                                "sec_a_$i",
+                                "-> ${tab.doc_view.blocks[i].text}",
+                                ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+                                theme,
+                                .QuickNavigate { raw: target },
+                            )
+                        }
+                        .Divider => ()
+                        _ => v.text("sec_t_$i", tab.doc_view.blocks[i].text, body_st)
+                    }
+                }
             }
         }
     }

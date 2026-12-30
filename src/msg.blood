@@ -57,6 +57,11 @@ pub enum Msg {
     ToggleHttpsExceptionActive
     ToggleBookmarkBar
     ToggleBookmarkActive
+    ToggleReadingListActive
+    ToggleSplitView
+    SwapSplitPanes
+    ToggleSidePanel
+    SelectSidePanelTab { tab: blue_blood.side_panel.SidePanelTab }
     ToggleReaderMode
     ToggleLayoutCanvasView
     ZoomIn

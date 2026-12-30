@@ -1,0 +1,77 @@
+namespace blue_blood.side_panel
+
+/// Active section inside Blue Blood's collapsible Side Panel.
+@derive(Copy, Eq, Show)
+pub enum SidePanelTab {
+    Bookmarks
+    ReadingList
+    History
+    Shields
+}
+
+pub fn SidePanelTab.label(t: SidePanelTab) -> str {
+    match t {
+        .Bookmarks => "Bookmarks"
+        .ReadingList => "Reading"
+        .History => "History"
+        .Shields => "Controls"
+    }
+}
+
+/// Saved entry in the Reading List for distraction-free later reading.
+@derive(Eq, Show)
+pub struct ReadingListItem {
+    pub title: str
+    pub url: str
+}
+
+/// State for the collapsible right-side browser panel.
+pub struct SidePanelState {
+    pub open: bool
+    pub active_tab: SidePanelTab
+    pub reading_list: Vec<ReadingListItem>
+}
+
+pub fn SidePanelState.new() -> SidePanelState {
+    SidePanelState {
+        open: false
+        active_tab: .Bookmarks
+        reading_list: []
+    }
+}
+
+pub fn SidePanelState.toggle(mut sp: SidePanelState) -> bool {
+    sp.open = !sp.open
+    sp.open
+}
+
+pub fn SidePanelState.select(mut sp: SidePanelState, tab: SidePanelTab) {
+    sp.open = true
+    sp.active_tab = tab
+}
+
+pub fn SidePanelState.has_url(sp: SidePanelState, url: str) -> bool {
+    for item in sp.reading_list {
+        if item.url == url {
+            return true
+        }
+    }
+    false
+}
+
+/// Toggle `url` in Reading List; returns `true` if added, `false` if removed.
+pub fn SidePanelState.toggle_reading_item(mut sp: SidePanelState, title: str, url: str) -> bool {
+    if sp.has_url(url) {
+        let kept: Vec<ReadingListItem> = []
+        for item in sp.reading_list {
+            if item.url != url {
+                kept.push(item.clone())
+            }
+        }
+        sp.reading_list = move kept
+        false
+    } else {
+        sp.reading_list.push(ReadingListItem { title: title.clone(), url: url.clone() })
+        true
+    }
+}

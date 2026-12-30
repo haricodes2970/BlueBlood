@@ -46,6 +46,7 @@ pub struct SweepReport {
 }
 
 /// Automatic background tab discarder preventing multi-tab RAM creep.
+@derive(Copy, Eq, Show)
 pub struct IdleDiscarder {
     pub preset: IdlePreset
     pub sleep_pinned: bool

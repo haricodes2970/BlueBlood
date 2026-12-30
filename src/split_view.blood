@@ -1,0 +1,76 @@
+namespace blue_blood.split_view
+
+/// Side-by-side dual-tab Split View state (Brave `BraveMultiContentsView` parity).
+@derive(Copy, Eq, Show)
+pub struct SplitViewState {
+    pub enabled: bool
+    pub secondary_tab_id: Option<u64>
+}
+
+pub fn SplitViewState.new() -> SplitViewState {
+    SplitViewState {
+        enabled: false
+        secondary_tab_id: .None
+    }
+}
+
+/// Find the live `TabManager` index of the secondary split pane, healing cleanly if that tab closed.
+pub fn SplitViewState.resolve_secondary_index(
+    sv: SplitViewState,
+    mgr: blue_blood.tabs.TabManager,
+) -> Option<u64> {
+    if !sv.enabled || mgr.tabs.len() < 2 {
+        return .None
+    }
+    if sv.secondary_tab_id is .Some(target_id) {
+        for i in 0..mgr.tabs.len() {
+            if mgr.tabs[i].id == target_id && i != mgr.active_index {
+                return .Some(i)
+            }
+        }
+    }
+    for i in 0..mgr.tabs.len() {
+        if i != mgr.active_index {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Toggle Split View ON/OFF, picking the first non-active tab as secondary when available.
+pub fn SplitViewState.toggle(mut sv: SplitViewState, mgr: blue_blood.tabs.TabManager) -> bool {
+    if sv.enabled {
+        sv.enabled = false
+        sv.secondary_tab_id = .None
+        return false
+    }
+    sv.enabled = true
+    for i in 0..mgr.tabs.len() {
+        if i != mgr.active_index {
+            sv.secondary_tab_id = .Some(mgr.tabs[i].id)
+            return true
+        }
+    }
+    sv.secondary_tab_id = .None
+    true
+}
+
+/// Swap the active left pane tab with the secondary right pane tab.
+pub fn SplitViewState.swap_with_active(
+    mut sv: SplitViewState,
+    mut mgr: blue_blood.tabs.TabManager,
+) -> bool {
+    let .Some(sec_idx) = sv.resolve_secondary_index(mgr) else {
+        return false
+    }
+    if mgr.active_index >= mgr.tabs.len() {
+        return false
+    }
+    let old_active_id = mgr.tabs[mgr.active_index].id
+    if mgr.switch_to(sec_idx) {
+        sv.secondary_tab_id = .Some(old_active_id)
+        true
+    } else {
+        false
+    }
+}
