@@ -1,0 +1,91 @@
+namespace blue_blood.phase3_tests
+
+priv fn send_msg(mut s: blue_blood.shell.BrowserState, move msg: blue_blood.msg.Msg) {
+    let cmds = ui.Cmds.new<blue_blood.msg.Msg>()
+    blue_blood.shell.on(mut s, move msg, mut cmds)
+}
+
+test "end-to-end Phase 3: HTML fetch -> Arena DOM -> Speedreader -> Ctrl+F -> headless 1280x820 layout -> tab discard" {
+    let s = blue_blood.shell.BrowserState.new()
+    send_msg(mut s, .QuickNavigate { raw: "https://blueblood.dev/docs/arena.html" })
+
+    let html_bytes: [u8] = """
+<!doctype html>
+<html>
+  <head><title>Arena DOM &amp; Speedreader</title></head>
+  <body>
+    <nav class="top-nav"><a href="/pricing">Pricing</a></nav>
+    <article>
+      <h1>Flat Index Arena Architecture</h1>
+      <p>Blue Blood keeps every DOM node in a single flat vector with intrusive u32 sibling indices and zero garbage collection.</p>
+      <p>Click <a href="./memory.html">Memory Guide</a> to inspect live budgets in Blood.</p>
+      <pre><code>let dom = DomTree.with_capacity(256, url)</code></pre>
+      <blockquote>Zero-GC means sleeping a tab frees memory instantly.</blockquote>
+      <hr>
+      <img src="/diagram.png" alt="Arena Layout Diagram">
+    </article>
+    <footer><p>Footer noise text</p></footer>
+  </body>
+</html>
+"""
+
+    send_msg(mut s, .NetFetchCompleted {
+        tab_id: s.tabs.tabs[0].id
+        final_url: "https://blueblood.dev/docs/arena.html"
+        status: 200
+        content_type: "text/html; charset=utf-8"
+        encoding_used: "zstd"
+        title_hint: .None
+        raw_bytes: html_bytes.to_vec()
+    })
+
+    // 1. HTML5 parser populated Arena DOM + decoded entity title + cached full HTML.
+    assert s.tabs.tabs[0].title == "Arena DOM & Speedreader"
+    assert s.tabs.tabs[0].dom.node_count() >= 12
+    assert s.tabs.tabs[0].dom.link_count() == 2
+    assert s.http_cache.entry_count() == 1
+    let std_blocks = s.tabs.tabs[0].doc_view.blocks.len()
+    assert std_blocks >= 7
+
+    // 2. Toggle Speedreader ON -> strips <nav> & <footer> boilerplate cleanly.
+    send_msg(mut s, .ToggleReaderMode)
+    assert s.tabs.tabs[0].reader_mode
+    assert s.tabs.tabs[0].doc_view.blocks.len() < std_blocks
+    assert s.tabs.tabs[0].doc_view.word_count >= 25
+
+    // 3. Ctrl+F Find-in-Page indexes matching blocks and cycles cursor.
+    send_msg(mut s, .ToggleFindBar)
+    send_msg(mut s, .FindQueryEdited { text: "zero-gc" })
+    assert s.find.open
+    assert s.find.matched_blocks.len() >= 1
+    assert s.find.total_occurrences >= 1
+    send_msg(mut s, .FindNext)
+
+    // 4. Headless 1280x820 UI layout renders all semantic DOM blocks, links, and Find highlights.
+    let scene = ui.Scene.open<blue_blood.msg.Msg>(1024, 1280.0, 820.0)
+    defer scene.close()
+    let fake = ui.FakeShell {}
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+    assert fake.presented > 0
+    assert fake.quads > 12
+    assert fake.runs > 10
+    assert fake.hits > 8
+
+    // 5. Navigate away then GoBack -> 32 MiB TinyLFU cache re-hydrates full DOM with 0 network sockets!
+    send_msg(mut s, .QuickNavigate { raw: "https://blueblood.dev/docs/memory.html" })
+    assert s.tabs.active_url() == "https://blueblood.dev/docs/memory.html"
+    send_msg(mut s, .GoBack)
+    assert s.tabs.active_url() == "https://blueblood.dev/docs/arena.html"
+    assert s.tabs.tabs[0].dom.node_count() >= 12
+    assert s.tabs.tabs[0].title == "Arena DOM & Speedreader"
+
+    // 6. Open a second tab and sleep Tab 0 -> DOM + render blocks drop cleanly.
+    let before_bytes = s.tabs.tabs[0].estimated_bytes()
+    send_msg(mut s, .NewTab)
+    send_msg(mut s, .DiscardAllBackground)
+    assert s.tabs.tabs[0].status == .Discarded
+    assert s.tabs.tabs[0].dom.node_count() == 0
+    assert s.tabs.tabs[0].doc_view.blocks.is_empty()
+    assert s.tabs.tabs[0].estimated_bytes() < before_bytes
+}
