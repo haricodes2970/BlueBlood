@@ -1,0 +1,374 @@
+namespace blue_blood.css.cascade
+
+/// Flat `Copy` computed style record stored 1-to-1 with `DomTree.nodes[i]` (zero heap pointers).
+@derive(Copy, Eq)
+pub struct ComputedStyle {
+    pub display: blue_blood.css.parser.DisplayKind
+    pub flex_dir: blue_blood.css.parser.FlexDir
+    pub color: svg.Rgba8
+    pub bg: svg.Rgba8
+    pub has_bg: bool
+    pub border_color: svg.Rgba8
+    pub font_size_px: f32
+    pub font_bold: bool
+    pub margin_px: f32
+    pub padding_px: f32
+    pub border_px: f32
+    pub radius_px: f32
+    pub gap_px: f32
+    pub width_px: f32
+    pub height_px: f32
+    pub hidden_by_shields: bool
+}
+
+/// Resolved per-node style table parallel to `DomTree.nodes`.
+pub struct StyleTree {
+    pub styles: Vec<ComputedStyle>
+    pub rule_count: u64
+    pub cosmetic_hidden_count: u64
+}
+
+pub fn StyleTree.empty() -> StyleTree {
+    StyleTree {
+        styles: []
+        rule_count: 0
+        cosmetic_hidden_count: 0
+    }
+}
+
+pub fn StyleTree.clear(mut st: StyleTree) {
+    st.styles = []
+    st.rule_count = 0
+    st.cosmetic_hidden_count = 0
+}
+
+pub fn StyleTree.estimated_bytes(st: StyleTree) -> u64 {
+    st.styles.len() * 64
+}
+
+priv fn default_root_style(dark_mode: bool) -> ComputedStyle {
+    let fg = if dark_mode { svg.rgba(226, 232, 240, 255) } else { svg.rgba(24, 30, 42, 255) }
+    let bg = if dark_mode { svg.rgba(14, 18, 27, 255) } else { svg.rgba(250, 251, 253, 255) }
+    let border = if dark_mode { svg.rgba(52, 62, 82, 255) } else { svg.rgba(204, 212, 224, 255) }
+    ComputedStyle {
+        display: .Block
+        flex_dir: .Row
+        color: fg
+        bg
+        has_bg: false
+        border_color: border
+        font_size_px: 15.0
+        font_bold: false
+        margin_px: 0.0
+        padding_px: 0.0
+        border_px: 0.0
+        radius_px: 0.0
+        gap_px: 6.0
+        width_px: 0.0
+        height_px: 0.0
+        hidden_by_shields: false
+    }
+}
+
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+}
+
+priv fn contains_ci(hay: str, needle_lower: str) -> bool {
+    let h: [u8] = hay
+    let n = h.len()
+    let m = needle_lower.len()
+    if m == 0 || m > n {
+        return false
+    }
+    let last = n - m
+    loop (i: u64 = 0) {
+        if i > last {
+            break false
+        }
+        let ok: bool = loop (j: u64 = 0) {
+            if j >= m {
+                break true
+            }
+            if ascii_lower(h[i + j]) != needle_lower.byte(j) {
+                break false
+            }
+            continue(j + 1)
+        }
+        if ok {
+            break true
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn attr_is_cosmetic_ad(attr: str) -> bool {
+    if attr.is_empty() {
+        return false
+    }
+    contains_ci(attr, "ad-banner")
+        || contains_ci(attr, "ad-slot")
+        || contains_ci(attr, "ad-container")
+        || contains_ci(attr, "adsbox")
+        || contains_ci(attr, "sponsored")
+        || contains_ci(attr, "doubleclick")
+        || contains_ci(attr, "taboola")
+        || contains_ci(attr, "outbrain")
+        || contains_ci(attr, "cookie-banner")
+        || contains_ci(attr, "popup-ad")
+}
+
+/// Brave `cosmetic_filters` parity: hide ad/sponsored/cookie-banner DOM containers when Shields are UP.
+pub fn is_cosmetic_ad_node(node: blue_blood.dom.tree.DomNode) -> bool {
+    attr_is_cosmetic_ad(node.id_attr) || attr_is_cosmetic_ad(node.class_attr)
+}
+
+priv fn class_list_contains(class_attr: str, target: str) -> bool {
+    if class_attr.is_empty() || target.is_empty() {
+        return false
+    }
+    for tok in class_attr.split(" ") {
+        if tok == target {
+            return true
+        }
+    }
+    false
+}
+
+/// Test whether CSS `sel` matches `node` (zero-copy over `DomNode` fields).
+pub fn selector_matches(sel: blue_blood.css.parser.Selector, node: blue_blood.dom.tree.DomNode) -> bool {
+    let .Element { tag } = node.kind else {
+        return false
+    }
+    if sel.universal {
+        return true
+    }
+    if sel.tag is .Some(req_tag) {
+        if tag != req_tag {
+            return false
+        }
+    }
+    if !sel.id_name.is_empty() && node.id_attr != sel.id_name {
+        return false
+    }
+    if !sel.class_name.is_empty() && !class_list_contains(node.class_attr, sel.class_name) {
+        return false
+    }
+    true
+}
+
+priv fn apply_ua_defaults(mut st: ComputedStyle, node: blue_blood.dom.tree.DomNode, dark_mode: bool) {
+    let .Element { tag } = node.kind else {
+        st.display = .Inline
+        return
+    }
+    match tag {
+        .Head | .Title => st.display = .None
+        .H1 => {
+            st.display = .Block
+            st.font_size_px = 26.0
+            st.font_bold = true
+            st.margin_px = 10.0
+        }
+        .H2 => {
+            st.display = .Block
+            st.font_size_px = 20.0
+            st.font_bold = true
+            st.margin_px = 8.0
+        }
+        .H3 | .H4 | .H5 | .H6 => {
+            st.display = .Block
+            st.font_size_px = 16.0
+            st.font_bold = true
+            st.margin_px = 6.0
+        }
+        .P | .Li => {
+            st.display = .Block
+            st.margin_px = 4.0
+        }
+        .Pre => {
+            st.display = .Block
+            st.font_size_px = 13.0
+            st.padding_px = 10.0
+            st.margin_px = 6.0
+            st.has_bg = true
+            st.bg = if dark_mode { svg.rgba(22, 28, 42, 255) } else { svg.rgba(235, 240, 248, 255) }
+            st.radius_px = 6.0
+            st.border_px = 1.0
+        }
+        .Blockquote => {
+            st.display = .Block
+            st.padding_px = 10.0
+            st.margin_px = 6.0
+            st.has_bg = true
+            st.bg = if dark_mode { svg.rgba(26, 33, 50, 255) } else { svg.rgba(241, 245, 251, 255) }
+            st.border_px = 1.0
+        }
+        .A => {
+            st.display = .Inline
+            st.color = if dark_mode { svg.rgba(96, 165, 250, 255) } else { svg.rgba(29, 78, 216, 255) }
+        }
+        .Strong => {
+            st.display = .Inline
+            st.font_bold = true
+        }
+        .Span | .Em | .Code | .Img | .Br => {
+            st.display = .Inline
+        }
+        .Hr => {
+            st.display = .Block
+            st.height_px = 2.0
+            st.margin_px = 8.0
+            st.has_bg = true
+            st.bg = st.border_color
+        }
+        _ => {
+            st.display = .Block
+        }
+    }
+}
+
+priv fn apply_decls(mut st: ComputedStyle, decls: [blue_blood.css.parser.CssProp]) {
+    for prop in decls {
+        match prop {
+            .Display { kind } => st.display = kind
+            .FlexDirection { dir } => st.flex_dir = dir
+            .Color { rgba } => st.color = rgba
+            .Background { rgba } => {
+                st.bg = rgba
+                st.has_bg = rgba.a > 0
+            }
+            .FontSizePx { px } => st.font_size_px = px
+            .FontBold { bold } => st.font_bold = bold
+            .MarginPx { px } => st.margin_px = px
+            .PaddingPx { px } => st.padding_px = px
+            .BorderPx { px } => st.border_px = px
+            .BorderColor { rgba } => st.border_color = rgba
+            .RadiusPx { px } => st.radius_px = px
+            .GapPx { px } => st.gap_px = px
+            .WidthPx { px } => st.width_px = px
+            .HeightPx { px } => st.height_px = px
+        }
+    }
+}
+
+priv fn sort_matches_by_specificity(mut hits: Vec<(u32, u32, u64)>) {
+    let n = hits.len()
+    if n <= 1 {
+        return
+    }
+    // Insertion sort: tiny per-node match counts (<8 typically), zero heap allocations.
+    for i in 1..n {
+        let key = hits[i]
+        let (k_spec, k_ord, _) = key
+        let j: u64 = i
+        while j > 0 {
+            let (p_spec, p_ord, _) = hits[j - 1]
+            let greater = (p_spec > k_spec) || (p_spec == k_spec && p_ord > k_ord)
+            if !greater {
+                break
+            }
+            hits[j] = hits[j - 1]
+            j -= 1
+        }
+        hits[j] = key
+    }
+}
+
+/// Resolve `ComputedStyle` for every node in `dom` in one O(N) top-down pass with W3C cascade,
+/// inline `style=""` priority, and Brave Shields cosmetic ad-hiding.
+pub fn resolve_styles(
+    dom: blue_blood.dom.tree.DomTree,
+    sheet: blue_blood.css.parser.Stylesheet,
+    shields_up: bool,
+    dark_mode: bool,
+) -> StyleTree {
+    let n = dom.nodes.len()
+    if n == 0 {
+        return StyleTree.empty()
+    }
+    let styles: Vec<ComputedStyle> = Vec.with_capacity<ComputedStyle>(n)
+    let root_base = default_root_style(dark_mode)
+    let matched: Vec<(u32, u32, u64)> = Vec.with_capacity<(u32, u32, u64)>(8)
+    let cosmetic_hidden: u64 = 0
+
+    for i in 0..n {
+        let node = dom.nodes[i]
+        let inherited = if node.parent != blue_blood.dom.tree.NO_NODE && node.parent.to_u64() < styles.len() {
+            let p_st = styles[node.parent.to_u64()]
+            ComputedStyle {
+                display: .Block
+                flex_dir: .Row
+                color: p_st.color
+                bg: root_base.bg
+                has_bg: false
+                border_color: root_base.border_color
+                font_size_px: p_st.font_size_px
+                font_bold: p_st.font_bold
+                margin_px: 0.0
+                padding_px: 0.0
+                border_px: 0.0
+                radius_px: 0.0
+                gap_px: 6.0
+                width_px: 0.0
+                height_px: 0.0
+                hidden_by_shields: p_st.hidden_by_shields
+            }
+        } else {
+            root_base
+        }
+
+        let st = inherited
+        apply_ua_defaults(mut st, node, dark_mode)
+
+        if st.hidden_by_shields {
+            st.display = .None
+            styles.push(st)
+            continue
+        }
+
+        if shields_up && is_cosmetic_ad_node(node) {
+            st.display = .None
+            st.hidden_by_shields = true
+            cosmetic_hidden += 1
+            styles.push(st)
+            continue
+        }
+
+        if node.kind is .Element { .. } {
+            matched.clear()
+            for r_idx in 0..sheet.rules.len() {
+                let best_spec: u32 = 0
+                let hit_rule: bool = false
+                for sel in sheet.rules[r_idx].selectors {
+                    if selector_matches(sel, node) {
+                        if !hit_rule || sel.specificity > best_spec {
+                            best_spec = sel.specificity
+                            hit_rule = true
+                        }
+                    }
+                }
+                if hit_rule {
+                    matched.push((best_spec, sheet.rules[r_idx].order, r_idx))
+                }
+            }
+            sort_matches_by_specificity(mut matched)
+            for m in matched {
+                let (_, _, r_idx) = m
+                apply_decls(mut st, sheet.rules[r_idx].decls.view_of())
+            }
+            if !node.style_attr.is_empty() {
+                let inline_decls = blue_blood.css.parser.parse_declarations(node.style_attr)
+                apply_decls(mut st, inline_decls.view_of())
+            }
+        }
+
+        styles.push(st)
+    }
+
+    StyleTree {
+        styles
+        rule_count: sheet.rules.len()
+        cosmetic_hidden_count: cosmetic_hidden
+    }
+}

@@ -52,6 +52,7 @@ pub struct Tab {
     pub nav_index: u64
     pub page_buffer: str
     pub dom: blue_blood.dom.tree.DomTree
+    pub styles: blue_blood.css.cascade.StyleTree
     pub doc_view: blue_blood.reader.speedreader.ExtractedDocument
 }
 
@@ -176,13 +177,14 @@ priv fn make_tab(id: u64, move resolved: blue_blood.url_util.ResolvedInput, cont
         nav_index: 0
         page_buffer: buf
         dom: move init_dom
+        styles: blue_blood.css.cascade.StyleTree.empty()
         doc_view: move init_doc
     }
 }
 
-/// Approximate resident bytes owned by a single tab's strings, history entries, and DOM arena.
+/// Approximate resident bytes owned by a single tab's strings, history entries, DOM, and computed styles.
 pub fn Tab.estimated_bytes(t: Tab) -> u64 {
-    let base: u64 = 128 + t.title.len() + t.url.len() + t.page_buffer.len() + t.dom.estimated_bytes()
+    let base: u64 = 128 + t.title.len() + t.url.len() + t.page_buffer.len() + t.dom.estimated_bytes() + t.styles.estimated_bytes()
     let nav_bytes: u64 = 0
     for entry in t.nav_stack {
         nav_bytes += 48 + entry.url.len() + entry.title.len()
@@ -391,6 +393,7 @@ pub fn TabManager.reopen_closed(mut mgr: TabManager) -> bool {
         nav_index: last.nav_index
         page_buffer: build_initial_buffer(snap)
         dom: move restored_dom
+        styles: blue_blood.css.cascade.StyleTree.empty()
         doc_view: move restored_doc
     }
     mgr.tabs.push(move restored)
@@ -446,6 +449,7 @@ pub fn TabManager.navigate_active(mut mgr: TabManager, move resolved: blue_blood
     mgr.tabs[idx].status = .Active
     mgr.tabs[idx].page_buffer = buf
     mgr.tabs[idx].dom = move next_dom
+    mgr.tabs[idx].styles.clear()
     mgr.tabs[idx].doc_view = move next_doc
 }
 
@@ -558,6 +562,7 @@ pub fn TabManager.discard_tab(mut mgr: TabManager, index: u64) -> bool {
     }
     mgr.tabs[index].page_buffer = ""
     mgr.tabs[index].dom.clear()
+    mgr.tabs[index].styles.clear()
     mgr.tabs[index].doc_view = blue_blood.reader.speedreader.ExtractedDocument.empty()
     mgr.tabs[index].status = .Discarded
     true
@@ -570,6 +575,7 @@ pub fn TabManager.discard_all_background(mut mgr: TabManager) -> u64 {
         if i != mgr.active_index && !(mgr.tabs[i].status is .Discarded) {
             mgr.tabs[i].page_buffer = ""
             mgr.tabs[i].dom.clear()
+            mgr.tabs[i].styles.clear()
             mgr.tabs[i].doc_view = blue_blood.reader.speedreader.ExtractedDocument.empty()
             mgr.tabs[i].status = .Discarded
             slept += 1

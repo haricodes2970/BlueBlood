@@ -114,8 +114,16 @@ priv fn maybe_dispatch_live_fetch(
                 if !parsed_dom.title.is_empty() {
                     s.tabs.tabs[idx].title = parsed_dom.title.clone()
                 }
+                let sheet = blue_blood.css.parser.parse_dom_stylesheets(parsed_dom)
+                let resolved_st = blue_blood.css.cascade.resolve_styles(
+                    parsed_dom,
+                    sheet,
+                    s.tabs.tabs[idx].shields_up,
+                    s.dark_mode,
+                )
                 let extracted = blue_blood.reader.speedreader.extract_document(parsed_dom, s.tabs.tabs[idx].reader_mode)
                 s.tabs.tabs[idx].dom = move parsed_dom
+                s.tabs.tabs[idx].styles = move resolved_st
                 s.tabs.tabs[idx].doc_view = move extracted
             }
             s.tabs.tabs[idx].page_buffer = "[HTTP ${hit.status} | TinyLFU Cache HIT | ${hit.kind.label()} | ${hit.raw_byte_len} B]"
@@ -199,14 +207,27 @@ priv fn apply_fetch_success(
             } else if title_hint is .Some(extracted_title) {
                 s.tabs.tabs[i].title = extracted_title.clone()
             }
+            let sheet = blue_blood.css.parser.parse_dom_stylesheets(parsed_dom)
+            let resolved_st = blue_blood.css.cascade.resolve_styles(
+                parsed_dom,
+                sheet,
+                s.tabs.tabs[i].shields_up,
+                s.dark_mode,
+            )
+            let hidden_ads = resolved_st.cosmetic_hidden_count
+            if s.tabs.tabs[i].shields_up && hidden_ads > 0 {
+                s.tabs.tabs[i].shields_blocked += hidden_ads
+            }
             let extracted = blue_blood.reader.speedreader.extract_document(parsed_dom, s.tabs.tabs[i].reader_mode)
             s.tabs.tabs[i].dom = move parsed_dom
+            s.tabs.tabs[i].styles = move resolved_st
             s.tabs.tabs[i].doc_view = move extracted
         } else {
             if title_hint is .Some(extracted_title) {
                 s.tabs.tabs[i].title = extracted_title.clone()
             }
             s.tabs.tabs[i].dom.clear()
+            s.tabs.tabs[i].styles.clear()
             s.tabs.tabs[i].doc_view = blue_blood.reader.speedreader.ExtractedDocument.empty()
         }
         s.tabs.tabs[i].page_buffer = "[HTTP $status | ${kind.label()} | Encoding: $encoding_used | $raw_len B]\n$preview_text"

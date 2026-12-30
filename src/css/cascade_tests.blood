@@ -1,0 +1,87 @@
+namespace blue_blood.css.cascade_tests
+
+test "W3C cascade specificity, inheritance, and inline style priority resolve accurately" {
+    let html_bytes: [u8] = """
+<!doctype html>
+<html>
+  <head>
+    <style>
+      body { color: #112233; font-size: 18px; }
+      p { color: #0000ff; }
+      .lead { color: #00ff00; padding: 10px; }
+      #hero { color: #ff0000; display: flex; flex-direction: row; gap: 12px; }
+    </style>
+  </head>
+  <body>
+    <p id="hero" class="lead"><span>Inherited Red 18px</span></p>
+    <p class="lead" style="color: #ffffff; margin: 16px">Inline Wins</p>
+  </body>
+</html>
+"""
+    let dom = blue_blood.dom.html_parser.parse_html(html_bytes, "https://blueblood.dev/")
+    let sheet = blue_blood.css.parser.parse_dom_stylesheets(dom)
+    let st_tree = blue_blood.css.cascade.resolve_styles(dom, sheet, true, true)
+    assert st_tree.styles.len() == dom.node_count()
+    assert st_tree.rule_count == 4
+
+    let checked_hero: bool = false
+    let checked_span: bool = false
+    let checked_inline: bool = false
+
+    for i in 0..dom.nodes.len() {
+        let node = dom.nodes[i]
+        let st = st_tree.styles[i]
+        if node.id_attr == "hero" {
+            // #hero (100) beats .lead (10) beats p (1)
+            assert st.color == svg.rgba(255, 0, 0, 255)
+            assert st.padding_px == 10.0
+            assert st.display == .Flex
+            assert st.flex_dir == .Row
+            assert st.gap_px == 12.0
+            checked_hero = true
+        }
+        if node.kind is .Element { tag: .Span } {
+            // Inherits color (#ff0000) and font-size (18px) from #hero -> body
+            assert st.color == svg.rgba(255, 0, 0, 255)
+            assert st.font_size_px == 18.0
+            checked_span = true
+        }
+        if !node.style_attr.is_empty() {
+            // Inline style beats .lead
+            assert st.color == svg.rgba(255, 255, 255, 255)
+            assert st.margin_px == 16.0
+            checked_inline = true
+        }
+    }
+
+    assert checked_hero
+    assert checked_span
+    assert checked_inline
+}
+
+test "Brave Shields cosmetic filter hides ad-banner subtrees when Shields UP and reveals when DOWN" {
+    let html_bytes: [u8] = """
+<!doctype html>
+<html><body>
+  <div class="ad-banner"><p>Buy crypto spam now</p></div>
+  <main><p>Clean article prose</p></main>
+</body></html>
+"""
+    let dom = blue_blood.dom.html_parser.parse_html(html_bytes, "https://news.example/")
+    let sheet = blue_blood.css.parser.parse_dom_stylesheets(dom)
+
+    let shields_on = blue_blood.css.cascade.resolve_styles(dom, sheet, true, true)
+    assert shields_on.cosmetic_hidden_count == 1
+    let saw_hidden_child: bool = false
+    for i in 0..dom.nodes.len() {
+        if dom.nodes[i].text.contains("Buy crypto") {
+            assert shields_on.styles[i].display == .None
+            assert shields_on.styles[i].hidden_by_shields
+            saw_hidden_child = true
+        }
+    }
+    assert saw_hidden_child
+
+    let shields_off = blue_blood.css.cascade.resolve_styles(dom, sheet, false, true)
+    assert shields_off.cosmetic_hidden_count == 0
+}
