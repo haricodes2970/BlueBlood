@@ -2,7 +2,7 @@ namespace blue_blood
 
 /// Diagnostic banner used by `--version` and `--smoke` CLI verification.
 pub fn banner() -> str {
-    "Blue Blood v0.8.0 (Phase 8 Warm Blue UI & BBB Brand Identity | Blood 0.0.27 | Zero-GC)\n"
+    "Blue Blood v0.9.0 (Phase 9 GPU Texture Engine & Async Subresource Pipeline | Blood 0.0.27 | Zero-GC)\n"
 }
 
 priv fn run_cli_profile_check() -> u8 needs { std.sys.Stdio, crypto.Crypto } fails { std.sys.IoError } {
@@ -81,7 +81,7 @@ priv fn run_cli_fetch(raw_target: str, reader_mode: bool) -> u8 needs { std.sys.
             let doc = blue_blood.reader.speedreader.extract_document(dom, reader_mode)
             let title = if !dom.title.is_empty() { dom.title } else { title_hint ?? "(no <title>)" }
             std.sys.Stdio.write_out("fetch: ok | status=$status | encoding=$encoding_used | bytes=${raw_bytes.len()} | ct=$content_type | title=$title | url=$final_url\n")?
-            std.sys.Stdio.write_out("dom: nodes=${dom.node_count()} | links=${dom.link_count()} | blocks=${doc.blocks.len()} | words=${doc.word_count} | read_min=${doc.reading_minutes} | stripped=${doc.stripped_boilerplate} | dom_bytes=${dom.estimated_bytes()}\n")?
+            std.sys.Stdio.write_out("dom: nodes=${dom.node_count()} | links=${dom.link_count()} | css_links=${dom.stylesheet_urls.len()} | img_links=${dom.image_urls.len()} | blocks=${doc.blocks.len()} | words=${doc.word_count} | read_min=${doc.reading_minutes} | stripped=${doc.stripped_boilerplate} | dom_bytes=${dom.estimated_bytes()}\n")?
             std.sys.Stdio.write_out("layout: css_rules=${styles.rule_count} | cosmetic_hidden=${styles.cosmetic_hidden_count} | boxes=${layout.boxes.len()} | flex=${layout.flex_containers} | display_cmds=${dl.cmds.len()} | culled=${dl.culled_count} | content_h=${layout.content_h.to_u64()}px\n")?
             0
         }

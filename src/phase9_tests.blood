@@ -1,0 +1,134 @@
+namespace blue_blood.phase9_tests
+
+test "Phase 9 end-to-end: HTML document spawns parallel CSS/PNG/SVG subresources, Shields blocks tracker img, GPU textures queue cleanly" {
+    let raw_img = image.Image {
+        w: 4
+        h: 4
+        pixels: [
+            43, 127, 224, 255,   43, 127, 224, 255,   92, 168, 255, 255,   92, 168, 255, 255,
+            43, 127, 224, 255,   43, 127, 224, 255,   92, 168, 255, 255,   92, 168, 255, 255,
+            28, 92, 178, 255,    28, 92, 178, 255,    43, 127, 224, 255,   43, 127, 224, 255,
+            28, 92, 178, 255,    28, 92, 178, 255,    43, 127, 224, 255,   43, 127, 224, 255,
+        ]
+    }
+    let png_bytes = image.png_encode(raw_img)?
+    let svg_bytes: [u8] = "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32' fill='#2b7fe0'/></svg>"
+    let css_bytes: [u8] = ".hero { color: #5ca8ff; padding: 16px; display: flex; }"
+    let html_bytes: [u8] = """
+<!doctype html>
+<html>
+  <head>
+    <title>Phase 9 Live Subresources</title>
+    <link rel="stylesheet" href="/theme.css">
+    <link rel="icon" href="/favicon.svg">
+  </head>
+  <body>
+    <div class="hero">
+      <h1>Warm Blue GPU Engine</h1>
+      <img src="/photo.png" alt="Warm Sapphire Banner">
+      <img src="https://stats.g.doubleclick.net/pixel.png" alt="Blocked Ad Pixel">
+    </div>
+  </body>
+</html>
+"""
+
+    let h_html = http.ClientHeaders.new()
+    h_html.set("Content-Type", "text/html; charset=utf-8")?
+    let h_css = http.ClientHeaders.new()
+    h_css.set("Content-Type", "text/css")?
+    let h_png = http.ClientHeaders.new()
+    h_png.set("Content-Type", "image/png")?
+    let h_svg = http.ClientHeaders.new()
+    h_svg.set("Content-Type", "image/svg+xml")?
+
+    let stub_cfg = http.ClientStubConfig {
+        routes: [
+            http.StubRoute {
+                method: .None
+                matcher: .Url { url: "https://site.test/article" }
+                reply: .Ok { status: 200, headers: h_html, body: html_bytes.to_vec() }
+            }
+            http.StubRoute {
+                method: .None
+                matcher: .Url { url: "https://site.test/theme.css" }
+                reply: .Ok { status: 200, headers: h_css, body: css_bytes.to_vec() }
+            }
+            http.StubRoute {
+                method: .None
+                matcher: .Url { url: "https://site.test/photo.png" }
+                reply: .Ok { status: 200, headers: h_png, body: move png_bytes }
+            }
+            http.StubRoute {
+                method: .None
+                matcher: .Url { url: "https://site.test/favicon.svg" }
+                reply: .Ok { status: 200, headers: h_svg, body: svg_bytes.to_vec() }
+            }
+        ]
+        chunk_size: 0
+        default_reply: .None
+    }
+
+    provide { std.tasks.PoolTasks, http.Client.Stub(move stub_cfg) } {
+        scope {
+            let jobs = std.sync.Channel.new<blue_blood.net.client.FetchJob>(32)
+            let results = std.sync.Channel.new<blue_blood.net.client.FetchOutcome>(32)
+            let w1 = fork { blue_blood.net.client.worker_loop(jobs, results) }
+            let w2 = fork { blue_blood.net.client.worker_loop(jobs, results) }
+
+            provide { blue_blood.net.client.NetBus.Channels(jobs, results), std.sys.Clock.Fixed, std.sys.MemFs() } {
+                let s = blue_blood.shell.BrowserState.new()
+                let cmds = ui.Cmds.new<blue_blood.msg.Msg>()
+                blue_blood.shell.on_with_net(mut s, .QuickNavigate { raw: "https://site.test/article" }, mut cmds)
+                assert s.pending_fetches == 1
+
+                // Deterministic barrier 1: block until worker completes the HTML Document, then feed back for PollNetwork.
+                if (try results.recv()) is .Ok(doc_ev) {
+                    let _ = results.send(move doc_ev)
+                }
+                let poll_doc = ui.Cmds.new<blue_blood.msg.Msg>()
+                blue_blood.shell.on_with_net(mut s, .PollNetwork, mut poll_doc)
+
+                // Document arrival must have spawned 3 allowed subresources (CSS + SVG favicon + PNG) and blocked tracker img.
+                assert s.pending_fetches == 3
+
+                // Deterministic barrier 2: close jobs channel and join both workers so all 3 subresources are in `results`.
+                std.sync.Channel.close(jobs)
+                let _ = std.tasks.Task.join_ok(move w1)
+                let _ = std.tasks.Task.join_ok(move w2)
+
+                let poll_sub = ui.Cmds.new<blue_blood.msg.Msg>()
+                blue_blood.shell.on_with_net(mut s, .PollNetwork, mut poll_sub)
+
+                assert s.pending_fetches == 0
+                assert s.tabs.tabs[0].title == "Phase 9 Live Subresources"
+                // Tracker image https://stats.g.doubleclick.net/pixel.png was stopped pre-socket!
+                assert s.tabs.tabs[0].shields_blocked >= 1
+                // External CSS merged & cascaded live!
+                assert s.tabs.tabs[0].external_css_count == 1
+                assert s.tabs.tabs[0].styles.rule_count >= 1
+                // Inline PNG decoded & SVG favicon rasterized into MediaCache + GpuTextureLedger!
+                assert s.tabs.tabs[0].loaded_images_count == 1
+                assert !s.tabs.tabs[0].favicon_key.is_empty()
+                assert s.media_cache.entry_count() == 2
+                assert s.gpu_textures.pending.len() == 2
+
+                // Headless 1280x820 scene renders both the loaded page and blood://memory GPU telemetry cleanly.
+                let scene = ui.Scene.open<blue_blood.msg.Msg>(1024, 1280.0, 820.0)
+                defer scene.close()
+                let fake = ui.FakeShell {}
+                scene.invalidate()
+                let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+                assert fake.presented >= 1
+
+                let mem_cmds = ui.Cmds.new<blue_blood.msg.Msg>()
+                blue_blood.shell.on_with_net(mut s, .QuickNavigate { raw: "blood://memory" }, mut mem_cmds)
+                scene.invalidate()
+                let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+                assert fake.presented >= 2
+            }
+
+            std.sync.Channel.release(move jobs)
+            std.sync.Channel.release(move results)
+        }
+    }
+}
