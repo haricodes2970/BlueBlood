@@ -1,0 +1,40 @@
+namespace blue_blood.shields.blocker_tests
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_block_probe(b: blue_blood.shields.blocker.ShieldsBlocker, url: str) -> bool {
+    b.should_block_pure(url, true)
+}
+
+test "blocks exact tracker domains, nested subdomains, and URL path prefixes" {
+    let b = blue_blood.shields.blocker.ShieldsBlocker.with_defaults()
+    assert b.rule_count() >= 25
+    assert b.bloom_memory_bytes() == 4096
+
+    assert b.check_and_record("https://doubleclick.net/ad.js", true)
+    assert b.check_and_record("https://stats.g.doubleclick.net:443/r/collect", true)
+    assert b.check_and_record("https://connect.facebook.net/en_US/fbevents.js", true)
+    assert b.check_and_record("https://news.example.org/ads/banner_top.png", true)
+
+    assert !b.check_and_record("https://blood-lang.org/docs", true)
+    assert !b.check_and_record("https://github.com/haricodes2970/BlueBlood", true)
+    assert !b.check_and_record("blood://shields", true)
+    assert b.total_blocked == 4
+    assert b.total_checked == 7
+}
+
+test "allowlist exception rules override domain and subdomain blocks" {
+    let b = blue_blood.shields.blocker.ShieldsBlocker.with_defaults()
+    let added = b.load_rules("@@||sdk.facebook.net^\n||evil-tracker.example^")
+    assert added == 2
+
+    assert !b.should_block_pure("https://sdk.facebook.net/init.js", true)
+    assert b.should_block_pure("https://connect.facebook.net/pixel.js", true)
+    assert b.should_block_pure("https://sub.evil-tracker.example/beacon", true)
+    assert !b.should_block_pure("https://sub.evil-tracker.example/beacon", false)
+}
+
+test "hot-path pre-socket filter performs zero heap allocations" {
+    let b = blue_blood.shields.blocker.ShieldsBlocker.with_defaults()
+    assert zero_alloc_block_probe(b, "https://stats.g.doubleclick.net/tag/js/gpt.js")
+    assert !zero_alloc_block_probe(b, "https://blood-lang.org/guide/ownership")
+}

@@ -4,6 +4,7 @@ namespace blue_blood.shell
 pub struct BrowserState {
     pub tabs: blue_blood.tabs.TabManager
     pub https_upgrader: blue_blood.shields.https_upgrade.HttpsUpgrader
+    pub blocker: blue_blood.shields.blocker.ShieldsBlocker
     pub omnibox_text: str
     pub search_engine: blue_blood.url_util.SearchEngine
     pub next_container: blue_blood.tabs.ContainerKind
@@ -30,6 +31,7 @@ pub fn BrowserState.new() -> BrowserState {
     BrowserState {
         tabs
         https_upgrader: blue_blood.shields.https_upgrade.HttpsUpgrader.new()
+        blocker: blue_blood.shields.blocker.ShieldsBlocker.with_defaults()
         omnibox_text: active_url
         search_engine: .BraveSearch
         next_container: .Personal
@@ -195,17 +197,37 @@ pub fn on(mut s: BrowserState, move msg: blue_blood.msg.Msg, mut cmds: ui.Cmds<b
         }
         .SubmitOmnibox => {
             let resolved = resolve_with_shields(mut s, s.omnibox_text.clone())
-            let dest = resolved.url.clone()
-            s.tabs.navigate_active(move resolved)
-            sync_omnibox_from_active(mut s)
-            s.status_note = "Navigated to $dest"
+            let idx = s.tabs.active_index
+            let sh_on = idx >= s.tabs.tabs.len() || s.tabs.tabs[idx].shields_up
+            if s.blocker.check_and_record(resolved.url, sh_on) {
+                if idx < s.tabs.tabs.len() {
+                    s.tabs.tabs[idx].shields_blocked += 1
+                    s.tabs.tabs[idx].page_buffer = "BLOCKED PRE-SOCKET BY BLUE BLOOD SHIELDS (0 DNS/TLS sockets opened): ${resolved.url}"
+                }
+                s.status_note = "Shields blocked tracker target: ${resolved.display_title}"
+            } else {
+                let dest = resolved.url.clone()
+                s.tabs.navigate_active(move resolved)
+                sync_omnibox_from_active(mut s)
+                s.status_note = "Navigated to $dest"
+            }
         }
         .QuickNavigate { raw } => {
             let resolved = resolve_with_shields(mut s, raw)
-            let dest = resolved.url.clone()
-            s.tabs.navigate_active(move resolved)
-            sync_omnibox_from_active(mut s)
-            s.status_note = "Navigated to $dest"
+            let idx = s.tabs.active_index
+            let sh_on = idx >= s.tabs.tabs.len() || s.tabs.tabs[idx].shields_up
+            if s.blocker.check_and_record(resolved.url, sh_on) {
+                if idx < s.tabs.tabs.len() {
+                    s.tabs.tabs[idx].shields_blocked += 1
+                    s.tabs.tabs[idx].page_buffer = "BLOCKED PRE-SOCKET BY BLUE BLOOD SHIELDS (0 DNS/TLS sockets opened): ${resolved.url}"
+                }
+                s.status_note = "Shields blocked tracker target: ${resolved.display_title}"
+            } else {
+                let dest = resolved.url.clone()
+                s.tabs.navigate_active(move resolved)
+                sync_omnibox_from_active(mut s)
+                s.status_note = "Navigated to $dest"
+            }
         }
         .GoBack => {
             if s.tabs.go_back() {
@@ -543,6 +565,7 @@ pub fn draw(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
                 blue_blood.webui.draw_viewport(
                     s.tabs,
                     s.https_upgrader,
+                    s.blocker,
                     s.bookmarks.view_of(),
                     s.search_engine,
                     s.theme(),

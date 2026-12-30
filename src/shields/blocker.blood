@@ -1,0 +1,269 @@
+namespace blue_blood.shields.blocker
+
+const DEFAULT_BLOOM_BLOCKS: u64 = 64
+const DEFAULT_BLOOM_HASHES: u32 = 5
+const BLOOM_SEED: u64 = 0xB100_DB10_0D27
+
+/// Two-tier pre-socket ad & tracker filter engine:
+/// Tier 1: 4 KB L1-cache-resident blocked Bloom filter (`sketch.Bloom`) for O(1) negative fast-path.
+/// Tier 2: Exact `trie.RadixSet` domain, exception (`@@||`), and URL-path prefix trees (0% false positives).
+pub struct ShieldsBlocker {
+    pub domain_bloom: sketch.Bloom
+    pub blocked_domains: trie.RadixSet
+    pub allowed_domains: trie.RadixSet
+    pub blocked_path_prefixes: trie.RadixSet
+    pub total_checked: u64
+    pub total_blocked: u64
+}
+
+priv fn make_bloom(blocks: u64) -> sketch.Bloom {
+    let safe_blocks = if blocks == 0 { 1 } else { blocks }
+    match (try sketch.Bloom.with_blocks(safe_blocks, DEFAULT_BLOOM_HASHES, BLOOM_SEED)) {
+        .Ok(b) => b
+        .Err(_) => {
+            assert false
+            while true {}
+        }
+    }
+}
+
+/// Empty blocker engine with a `4 KB` (`64 x 512-bit`) blocked Bloom prefilter.
+pub fn ShieldsBlocker.empty() -> ShieldsBlocker {
+    ShieldsBlocker {
+        domain_bloom: make_bloom(DEFAULT_BLOOM_BLOCKS)
+        blocked_domains: trie.RadixSet.new()
+        allowed_domains: trie.RadixSet.new()
+        blocked_path_prefixes: trie.RadixSet.new()
+        total_checked: 0
+        total_blocked: 0
+    }
+}
+
+priv fn strip_rule_caret(s: str) -> str {
+    let n = s.len()
+    let end: u64 = loop (i: u64 = 0) {
+        if i >= n {
+            break n
+        }
+        let b = s.byte(i)
+        if b == '^' || b == '$' || b == '/' {
+            break i
+        }
+        continue(i + 1)
+    }
+    s[0..end].clone()
+}
+
+/// Insert a single EasyList-style rule (`||domain^`, `@@||domain^`, or `/ads/path`).
+pub fn ShieldsBlocker.add_rule(mut b: ShieldsBlocker, raw_rule: str) -> bool {
+    let rule = raw_rule.trim()
+    if rule.is_empty() || rule.starts_with("!") || rule.starts_with("[") || rule.contains("##") {
+        return false
+    }
+    if rule.starts_with("@@||") && rule.len() > 4 {
+        let host = strip_rule_caret(rule[4..rule.len()].clone())
+        if !host.is_empty() {
+            return b.allowed_domains.insert_str(host)
+        }
+        return false
+    }
+    if rule.starts_with("||") && rule.len() > 2 {
+        let host = strip_rule_caret(rule[2..rule.len()].clone())
+        if !host.is_empty() {
+            let bytes: [u8] = host
+            b.domain_bloom.insert_bytes(bytes)
+            return b.blocked_domains.insert_str(host)
+        }
+        return false
+    }
+    if rule.starts_with("/") && rule.len() > 1 {
+        return b.blocked_path_prefixes.insert_str(rule)
+    }
+    false
+}
+
+/// Parse and load a newline-separated EasyList filter list; returns count of newly added rules.
+pub fn ShieldsBlocker.load_rules(mut b: ShieldsBlocker, list_text: str) -> u64 {
+    let added: u64 = 0
+    for line in list_text.lines() {
+        if b.add_rule(line) {
+            added += 1
+        }
+    }
+    added
+}
+
+/// Construct a blocker pre-loaded with top cross-web ad, pixel, and telemetry networks.
+pub fn ShieldsBlocker.with_defaults() -> ShieldsBlocker {
+    let b = ShieldsBlocker.empty()
+    let builtin = """
+! Blue Blood Shields Built-in Core Ad & Tracker Rules (EasyList Subset)
+||doubleclick.net^
+||googlesyndication.com^
+||google-analytics.com^
+||googletagmanager.com^
+||googleadservices.com^
+||facebook.net^
+||analytics.tiktok.com^
+||ads-twitter.com^
+||adnxs.com^
+||criteo.com^
+||taboola.com^
+||outbrain.com^
+||scorecardresearch.com^
+||quantserve.com^
+||hotjar.com^
+||mixpanel.com^
+||segment.io^
+||amplitude.com^
+||appsflyer.com^
+||adjust.com^
+||moatads.com^
+||rubiconproject.com^
+||pubmatic.com^
+||openx.net^
+||amazon-adsystem.com^
+/ads/banner
+/pixel/track
+/collect?tid=
+"""
+    let _ = b.load_rules(builtin)
+    b
+}
+
+/// Total active filter + exception rules currently loaded in Radix Tries.
+pub fn ShieldsBlocker.rule_count(b: ShieldsBlocker) -> u64 {
+    b.blocked_domains.len() + b.allowed_domains.len() + b.blocked_path_prefixes.len()
+}
+
+/// Exact RAM footprint of the Bloom prefilter bitset in bytes.
+pub fn ShieldsBlocker.bloom_memory_bytes(b: ShieldsBlocker) -> u64 {
+    b.domain_bloom.memory_bytes()
+}
+
+priv fn host_and_path_bounds(raw: [u8]) -> (u64, u64, u64) {
+    let n = raw.len()
+    let host_start: u64 = if n >= 8
+        && raw[0] == 'h'
+        && raw[1] == 't'
+        && raw[2] == 't'
+        && raw[3] == 'p'
+        && raw[4] == 's'
+        && raw[5] == ':'
+        && raw[6] == '/'
+        && raw[7] == '/'
+    {
+        8
+    } else if n >= 7
+        && raw[0] == 'h'
+        && raw[1] == 't'
+        && raw[2] == 't'
+        && raw[3] == 'p'
+        && raw[4] == ':'
+        && raw[5] == '/'
+        && raw[6] == '/'
+    {
+        7
+    } else {
+        0
+    }
+
+    let slash_pos: u64 = loop (i: u64 = host_start) {
+        if i >= n {
+            break n
+        }
+        let ch = raw[i]
+        if ch == '/' || ch == '?' || ch == '#' {
+            break i
+        }
+        continue(i + 1)
+    }
+
+    let host_end: u64 = loop (i: u64 = host_start) {
+        if i >= slash_pos {
+            break slash_pos
+        }
+        if raw[i] == ':' {
+            break i
+        }
+        continue(i + 1)
+    }
+
+    (host_start, host_end, slash_pos)
+}
+
+priv fn domain_matches_allowlist(b: ShieldsBlocker, host: [u8]) -> bool {
+    if b.allowed_domains.is_empty() {
+        return false
+    }
+    if b.allowed_domains.contains(host) {
+        return true
+    }
+    let n = host.len()
+    loop (i: u64 = 0) {
+        if i >= n {
+            break false
+        }
+        if host[i] == '.' && (i + 1) < n {
+            if b.allowed_domains.contains(host[(i + 1)..n]) {
+                break true
+            }
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn domain_matches_blocklist(b: ShieldsBlocker, host: [u8]) -> bool {
+    if b.domain_bloom.contains_bytes(host) && b.blocked_domains.contains(host) {
+        return true
+    }
+    let n = host.len()
+    loop (i: u64 = 0) {
+        if i >= n {
+            break false
+        }
+        if host[i] == '.' && (i + 1) < n {
+            let suffix = host[(i + 1)..n]
+            if b.domain_bloom.contains_bytes(suffix) && b.blocked_domains.contains(suffix) {
+                break true
+            }
+        }
+        continue(i + 1)
+    }
+}
+
+/// Pure, zero-heap-allocation pre-socket decision check (`true` = block before DNS/TCP/TLS connect).
+pub fn ShieldsBlocker.should_block_pure(b: ShieldsBlocker, url: str, shields_up: bool) -> bool {
+    if !shields_up || url.starts_with("blood://") {
+        return false
+    }
+    let raw: [u8] = url
+    let (h_start, h_end, p_start) = host_and_path_bounds(raw)
+    if h_end <= h_start {
+        return false
+    }
+    let host = raw[h_start..h_end]
+    if domain_matches_allowlist(b, host) {
+        return false
+    }
+    if domain_matches_blocklist(b, host) {
+        return true
+    }
+    if p_start < raw.len() && raw[p_start] == '/' && !b.blocked_path_prefixes.is_empty() {
+        let path_slice = raw[p_start..raw.len()]
+        if b.blocked_path_prefixes.longest_prefix_len(path_slice) is .Some(_) {
+            return true
+        }
+    }
+    false
+}
+
+/// Evaluate `url` and update cumulative check/block telemetry counters.
+pub fn ShieldsBlocker.check_and_record(mut b: ShieldsBlocker, url: str, shields_up: bool) -> bool {
+    b.total_checked += 1
+    let blocked = b.should_block_pure(url, shields_up)
+    if blocked {
+        b.total_blocked += 1
+    }
+    blocked
+}
