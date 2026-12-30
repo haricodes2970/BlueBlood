@@ -6,6 +6,7 @@ pub struct BrowserState {
     pub discarder: blue_blood.discarder.IdleDiscarder
     pub split_view: blue_blood.split_view.SplitViewState
     pub side_panel: blue_blood.side_panel.SidePanelState
+    pub commander: blue_blood.commander.CommanderState
     pub https_upgrader: blue_blood.shields.https_upgrade.HttpsUpgrader
     pub blocker: blue_blood.shields.blocker.ShieldsBlocker
     pub http_cache: blue_blood.net.cache.HttpResponseCache
@@ -44,6 +45,7 @@ pub fn BrowserState.new() -> BrowserState {
         discarder: blue_blood.discarder.IdleDiscarder.new()
         split_view: blue_blood.split_view.SplitViewState.new()
         side_panel: blue_blood.side_panel.SidePanelState.new()
+        commander: blue_blood.commander.CommanderState.new()
         https_upgrader: blue_blood.shields.https_upgrade.HttpsUpgrader.new()
         blocker: blue_blood.shields.blocker.ShieldsBlocker.with_defaults()
         http_cache: blue_blood.net.cache.HttpResponseCache.new()
@@ -945,6 +947,44 @@ pub fn on_with_net(
         }
         .CloseFindBar => {
             s.find.open = false
+            s.commander.open = false
+        }
+        .ToggleCommander => {
+            s.commander.open = !s.commander.open
+            if s.commander.open {
+                s.commander.query = ""
+                s.commander.refresh(s.tabs, s.bookmarks.view_of(), s.persistent_history.view_of())
+                s.status_note = "Commander Palette (Ctrl+Space)"
+            }
+        }
+        .CloseCommander => {
+            s.commander.open = false
+        }
+        .CommanderQueryEdited { text } => {
+            s.commander.query = move text
+            s.commander.refresh(s.tabs, s.bookmarks.view_of(), s.persistent_history.view_of())
+        }
+        .ExecuteCommander { index } => {
+            if index < s.commander.results.len() {
+                let act = s.commander.results[index].action.clone()
+                s.commander.open = false
+                match move act {
+                    .SwitchTab { index: tab_ix } => {
+                        if s.tabs.switch_to(tab_ix) {
+                            sync_omnibox_from_active(mut s)
+                        }
+                    }
+                    .Navigate { url } => {
+                        let resolved = resolve_with_shields(mut s, url)
+                        s.tabs.navigate_active(move resolved)
+                        sync_omnibox_from_active(mut s)
+                        maybe_dispatch_live_fetch(mut s, mut cmds, false)
+                    }
+                    .RunMsg { msg: inner } => {
+                        on_with_net(mut s, move inner, mut cmds)
+                    }
+                }
+            }
         }
         .FindQueryEdited { text } => {
             s.find.query = move text
@@ -991,6 +1031,8 @@ priv fn bind_global_shortcuts(mut v: ui.View<blue_blood.msg.Msg>) {
     v.key(.Char { ch: 'd' }, ui.Mods { ctrl: true }, .ToggleBookmarkActive)
     v.key(.Char { ch: 'b' }, ui.Mods { ctrl: true }, .ToggleBookmarkBar)
     v.key(.Char { ch: 'f' }, ui.Mods { ctrl: true }, .ToggleFindBar)
+    v.key(.Char { ch: ' ' }, ui.Mods { ctrl: true }, .ToggleCommander)
+    v.key(.Char { ch: 'k' }, ui.Mods { ctrl: true }, .ToggleCommander)
     v.key(.Char { ch: 's' }, ui.Mods { ctrl: true, shift: true }, .ToggleSplitView)
     v.key(.Char { ch: 'p' }, ui.Mods { ctrl: true, shift: true }, .ToggleSidePanel)
     v.key(.Char { ch: '=' }, ui.Mods { ctrl: true }, .ZoomIn)
@@ -1362,6 +1404,50 @@ priv fn draw_side_panel(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
     }
 }
 
+priv fn draw_commander_palette(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
+    if !s.commander.open {
+        return
+    }
+    let theme = s.theme()
+    let pal_style = v.style(ui.Style {
+        pad: ui.Insets.xy(14.0, 10.0)
+        bg: .Some(if s.dark_mode { ui.Color.srgb(22, 27, 40, 1.0) } else { ui.Color.srgb(240, 244, 250, 1.0) })
+        border_w: 1.0
+        border: .Some(if s.dark_mode { ui.Color.srgb(66, 98, 168, 1.0) } else { ui.Color.srgb(150, 175, 220, 1.0) })
+    })
+    v.col("commander_palette", ui.Box { style: pal_style, gap: 6.0 }) { mut v =>
+        v.row("cmd_head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.label("Commander:")
+            v.field(
+                "cmd_input",
+                "Jump to tab, bookmark, history, or run command...",
+                s.commander.query,
+                ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 } },
+            ) { move next => blue_blood.msg.Msg.CommanderQueryEdited { text: move next } }
+            ui.kit.button(
+                mut v,
+                "cmd_close",
+                "Esc",
+                ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+                theme,
+                .CloseCommander,
+            )
+        }
+        let lim = if s.commander.results.len() > 8 { 8 } else { s.commander.results.len() }
+        for i in 0..lim {
+            let row = s.commander.results[i]
+            ui.kit.button(
+                mut v,
+                "cmd_row_$i",
+                "[${row.category}] ${row.title} — ${row.subtitle}",
+                ui.kit.ButtonStyle { kind: if i == 0 { .Secondary } else { .Ghost }, size: .Sm, fill: true },
+                theme,
+                .ExecuteCommander { index: i },
+            )
+        }
+    }
+}
+
 priv fn draw_find_bar(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
     if !s.find.open {
         return
@@ -1440,6 +1526,7 @@ pub fn draw(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
         draw_toolbar(s, mut v)
         draw_loading_progress_bar(s, mut v)
         draw_bookmark_bar(s, mut v)
+        draw_commander_palette(s, mut v)
         draw_find_bar(s, mut v)
 
         v.row("workspace_area", ui.Box { w: .Fill, h: .Fill }) { mut v =>

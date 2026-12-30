@@ -1,0 +1,166 @@
+namespace blue_blood.commander
+
+const MAX_COMMANDER_RESULTS: u64 = 12
+
+/// Executable target produced by selecting a Commander Palette entry.
+@derive(Eq, Show)
+pub enum CommanderAction {
+    SwitchTab { index: u64 }
+    Navigate { url: str }
+    RunMsg { msg: blue_blood.msg.Msg }
+}
+
+/// Ranked candidate row inside the `Ctrl+Space` Commander Palette.
+@derive(Eq, Show)
+pub struct CommanderEntry {
+    pub category: str
+    pub title: str
+    pub subtitle: str
+    pub score: i64
+    pub action: CommanderAction
+}
+
+/// Live UI state for Blue Blood's fuzzy Commander Palette.
+pub struct CommanderState {
+    pub open: bool
+    pub query: str
+    pub results: Vec<CommanderEntry>
+}
+
+pub fn CommanderState.new() -> CommanderState {
+    CommanderState {
+        open: false
+        query: ""
+        results: []
+    }
+}
+
+priv fn try_push_scored(
+    mut matcher: fuzzy.Matcher,
+    needle: [u8],
+    category: str,
+    title: str,
+    subtitle: str,
+    move action: CommanderAction,
+    mut out: Vec<CommanderEntry>,
+) {
+    let score: i64 = if needle.is_empty() {
+        100 - out.len().to_i64()
+    } else {
+        let combined = "$category $title $subtitle"
+        let hay: [u8] = combined
+        match matcher.score_only(needle, hay) {
+            .Some(s) => s
+            .None => return
+        }
+    }
+    out.push(CommanderEntry {
+        category: category.clone()
+        title: title.clone()
+        subtitle: subtitle.clone()
+        score
+        action: move action
+    })
+}
+
+priv fn sort_descending(mut items: Vec<CommanderEntry>) {
+    let n = items.len()
+    let i: u64 = 1
+    while i < n {
+        let j = i
+        while j > 0 && items[j].score > items[j - 1].score {
+            let tmp = items[j - 1].clone()
+            items[j - 1] = items[j].clone()
+            items[j] = move tmp
+            j -= 1
+        }
+        i += 1
+    }
+}
+
+/// Fuzzy-rank browser actions, open tabs, bookmarks, and persisted history via `pkg/fuzzy`.
+pub fn rank_commands(
+    query: str,
+    tabs: blue_blood.tabs.TabManager,
+    bookmarks: [blue_blood.msg.BookmarkItem],
+    history: [blue_blood.storage.history.HistoryRecord],
+) -> Vec<CommanderEntry> {
+    let matcher = fuzzy.Matcher.new(.Smart)
+    let q_trim = query.trim()
+    let needle: [u8] = q_trim
+    let items: Vec<CommanderEntry> = Vec.with_capacity<CommanderEntry>(40)
+
+    // 1. Core browser commands.
+    try_push_scored(mut matcher, needle, "Action", "Toggle Split View", "Ctrl+Shift+S", .RunMsg { msg: .ToggleSplitView }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "Swap Split View Panes", "Switch left/right tab", .RunMsg { msg: .SwapSplitPanes }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "Toggle Side Panel", "Ctrl+Shift+P", .RunMsg { msg: .ToggleSidePanel }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "Toggle Speedreader Mode", "Clean article view", .RunMsg { msg: .ToggleReaderMode }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "Sleep All Background Tabs", "Reclaim tab RAM to <1 KB", .RunMsg { msg: .DiscardAllBackground }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "Toggle Dark / Light Theme", "Switch browser theme", .RunMsg { msg: .ToggleTheme }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "Toggle Vertical / Horizontal Tabs", "Tab strip layout", .RunMsg { msg: .ToggleStripLayout }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "New Work Container Tab", "Orange isolated profile", .RunMsg { msg: .NewTabInContainer { container: .Work } }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "New Banking Container Tab", "Green isolated profile", .RunMsg { msg: .NewTabInContainer { container: .Banking } }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "New Private (MemFs) Tab", "Zero bytes on disk", .RunMsg { msg: .NewTabInContainer { container: .Private } }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "Save Active Snapshot (SHA-256)", "Verified download", .RunMsg { msg: .SavePageDownload }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "Checkpoint Session to SQLite", "Save non-Private tabs", .RunMsg { msg: .SaveSessionNow }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "Open RAM Profiler", "blood://memory", .Navigate { url: "blood://memory" }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "Open Shields Privacy Engine", "blood://shields", .Navigate { url: "blood://shields" }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "Open Download Manager", "blood://downloads", .Navigate { url: "blood://downloads" }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "Open Browsing History", "blood://history", .Navigate { url: "blood://history" }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "Open Keyboard Shortcuts", "blood://shortcuts", .Navigate { url: "blood://shortcuts" }, mut items)
+
+    // 2. Open tabs.
+    for i in 0..tabs.tabs.len() {
+        try_push_scored(
+            mut matcher,
+            needle,
+            "Tab",
+            tabs.tabs[i].title.clone(),
+            tabs.tabs[i].url.clone(),
+            .SwitchTab { index: i },
+            mut items,
+        )
+    }
+
+    // 3. Saved bookmarks.
+    for i in 0..bookmarks.len() {
+        try_push_scored(
+            mut matcher,
+            needle,
+            "Bookmark",
+            bookmarks[i].title.clone(),
+            bookmarks[i].url.clone(),
+            .Navigate { url: bookmarks[i].url.clone() },
+            mut items,
+        )
+    }
+
+    // 4. Persisted SQLite history.
+    for i in 0..history.len() {
+        try_push_scored(
+            mut matcher,
+            needle,
+            "History",
+            history[i].title.clone(),
+            history[i].url.clone(),
+            .Navigate { url: history[i].url.clone() },
+            mut items,
+        )
+    }
+
+    sort_descending(mut items)
+    if items.len() > MAX_COMMANDER_RESULTS {
+        items.truncate(MAX_COMMANDER_RESULTS)
+    }
+    items
+}
+
+/// Recompute ranked Commander entries for the current query.
+pub fn CommanderState.refresh(
+    mut cs: CommanderState,
+    tabs: blue_blood.tabs.TabManager,
+    bookmarks: [blue_blood.msg.BookmarkItem],
+    history: [blue_blood.storage.history.HistoryRecord],
+) {
+    cs.results = rank_commands(cs.query, tabs, bookmarks, history)
+}

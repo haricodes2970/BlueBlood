@@ -73,6 +73,10 @@ pub enum Msg {
     ZoomReset
     ToggleFindBar
     CloseFindBar
+    ToggleCommander
+    CloseCommander
+    CommanderQueryEdited { text: str }
+    ExecuteCommander { index: u64 }
     FindQueryEdited { text: str }
     FindNext
     FindPrev

@@ -1,0 +1,29 @@
+namespace blue_blood.commander_tests
+
+test "fuzzy Commander ranks Split View, Private tab, and open tabs accurately" {
+    let tabs = blue_blood.tabs.TabManager.new()
+    let _ = tabs.open_tab(blue_blood.url_util.resolve_omnibox("https://blood-lang.org/guide", .BraveSearch), .Personal)
+    let bms = [
+        blue_blood.msg.BookmarkItem { title: "Rust vs Blood Notes", url: "https://blood-lang.org/notes" }
+    ]
+    let hist = [
+        blue_blood.storage.history.HistoryRecord {
+            url: "https://github.com/haricodes2970/BlueBlood"
+            title: "BlueBlood Repository"
+            visit_count: 5
+            last_visited_ms: 1000
+        }
+    ]
+
+    let split_hits = blue_blood.commander.rank_commands("split", tabs, bms, hist)
+    assert !split_hits.is_empty()
+    assert split_hits[0].title.contains("Split")
+
+    let priv_hits = blue_blood.commander.rank_commands("memfs", tabs, bms, hist)
+    assert !priv_hits.is_empty()
+    assert priv_hits[0].title.contains("Private")
+
+    let hist_hits = blue_blood.commander.rank_commands("BlueBlood Repo", tabs, bms, hist)
+    assert !hist_hits.is_empty()
+    assert hist_hits[0].category == "History"
+}

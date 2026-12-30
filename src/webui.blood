@@ -436,6 +436,8 @@ priv fn draw_shortcuts_page(theme: ui.tokens.Theme, mut v: ui.View<blue_blood.ms
                 v.label("Toggle Split View")
                 ui.kit.kbd(mut v, "k_sp", "Ctrl+Shift+P", theme)
                 v.label("Toggle Side Panel")
+                ui.kit.kbd(mut v, "k_cmd", "Ctrl+Space", theme)
+                v.label("Commander Palette")
             }
         }
     }
