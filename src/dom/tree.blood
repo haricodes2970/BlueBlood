@@ -72,6 +72,9 @@ pub struct DomNode {
 pub struct DomTree {
     pub nodes: Vec<DomNode>
     pub style_sheets: Vec<str>
+    pub stylesheet_urls: Vec<str>
+    pub image_urls: Vec<str>
+    pub favicon_url: str
     pub title: str
     pub base_url: str
     pub link_total: u64
@@ -82,6 +85,9 @@ pub fn DomTree.empty() -> DomTree {
     DomTree {
         nodes: []
         style_sheets: []
+        stylesheet_urls: []
+        image_urls: []
+        favicon_url: ""
         title: ""
         base_url: ""
         link_total: 0
@@ -107,6 +113,9 @@ pub fn DomTree.with_capacity(cap: u64, base_url: str) -> DomTree {
     DomTree {
         nodes
         style_sheets: []
+        stylesheet_urls: []
+        image_urls: []
+        favicon_url: ""
         title: ""
         base_url: base_url.clone()
         link_total: 0
@@ -206,15 +215,24 @@ pub fn DomTree.link_count(t: DomTree) -> u64 {
 pub fn DomTree.clear(mut t: DomTree) {
     t.nodes = []
     t.style_sheets = []
+    t.stylesheet_urls = []
+    t.image_urls = []
+    t.favicon_url = ""
     t.title = ""
     t.link_total = 0
 }
 
 /// Approximate resident RAM bytes owned by this DOM arena (0 heap allocations).
 pub fn DomTree.estimated_bytes(t: DomTree) -> u64 {
-    let sum: u64 = t.title.len() + t.base_url.len()
+    let sum: u64 = t.title.len() + t.base_url.len() + t.favicon_url.len()
     for sheet in t.style_sheets {
         sum += 24 + sheet.len()
+    }
+    for u in t.stylesheet_urls {
+        sum += 24 + u.len()
+    }
+    for u in t.image_urls {
+        sum += 24 + u.len()
     }
     for node in t.nodes {
         sum += 144 + node.text.len() + node.href.len() + node.id_attr.len() + node.class_attr.len() + node.style_attr.len()

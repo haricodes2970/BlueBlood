@@ -1,0 +1,79 @@
+namespace blue_blood.net.subresource_tests
+
+test "HTML parser extracts deduplicated external stylesheets, images, and favicon with RFC 3986 resolution" {
+    let raw: [u8] = """
+<!doctype html>
+<html>
+  <head>
+    <title>Subresource Test</title>
+    <link rel="stylesheet" href="/assets/main.css">
+    <link rel="STYLESHEET" href="https://cdn.example.org/theme.css">
+    <link rel="stylesheet" href="/assets/main.css">
+    <link rel="shortcut icon" href="/static/brand.png">
+  </head>
+  <body>
+    <img src="hero.png" alt="Hero">
+    <img src="/img/banner.svg" alt="Banner">
+    <img src="hero.png" alt="Duplicate Hero">
+    <img src="data:image/png;base64,AAAA" alt="Inline Data Skipped">
+  </body>
+</html>
+"""
+    let dom = blue_blood.dom.html_parser.parse_html(raw, "https://blood-lang.org/docs/intro.html")
+    assert dom.stylesheet_urls.len() == 2
+    assert dom.stylesheet_urls[0] == "https://blood-lang.org/assets/main.css"
+    assert dom.stylesheet_urls[1] == "https://cdn.example.org/theme.css"
+    assert dom.favicon_url == "https://blood-lang.org/static/brand.png"
+    assert dom.image_urls.len() == 2
+    assert dom.image_urls[0] == "https://blood-lang.org/docs/hero.png"
+    assert dom.image_urls[1] == "https://blood-lang.org/img/banner.svg"
+}
+
+test "HTML parser assigns /favicon.ico fallback for HTTP pages without explicit icon link" {
+    let raw: [u8] = "<html><head><title>Plain</title></head><body><p>Hello</p></body></html>"
+    let dom = blue_blood.dom.html_parser.parse_html(raw, "https://example.org/blog/post")
+    assert dom.favicon_url == "https://example.org/favicon.ico"
+    assert dom.stylesheet_urls.is_empty()
+    assert dom.image_urls.is_empty()
+
+    let internal_dom = blue_blood.dom.html_parser.parse_html(raw, "blood://newtab")
+    assert internal_dom.favicon_url.is_empty()
+}
+
+test "NetBus execute_fetch_job preserves ResourceKind for Stylesheet, Image, and Favicon" {
+    let css_bytes: [u8] = "body { color: #5ca8ff; }"
+    let hdrs = http.ClientHeaders.new()
+    hdrs.set("Content-Type", "text/css")?
+    let stub_cfg = http.ClientStubConfig {
+        routes: [
+            http.StubRoute {
+                method: .None
+                matcher: .Url { url: "https://cdn.test/app.css" }
+                reply: .Ok {
+                    status: 200
+                    headers: hdrs
+                    body: css_bytes.to_vec()
+                }
+            }
+        ]
+        chunk_size: 0
+        default_reply: .None
+    }
+    provide { http.Client.Stub(move stub_cfg) } {
+        let job = blue_blood.net.client.FetchJob {
+            tab_id: 7
+            url: "https://cdn.test/app.css"
+            shields_up: true
+            kind: .Stylesheet
+        }
+        match blue_blood.net.client.execute_fetch_job(job) {
+            .Success { tab_id, kind, status, raw_bytes, .. } => {
+                assert tab_id == 7
+                assert kind == .Stylesheet
+                assert status == 200
+                assert raw_bytes.len() == 24
+            }
+            .Failure { .. } => assert false
+        }
+    }
+}

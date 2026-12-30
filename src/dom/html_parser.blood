@@ -339,6 +339,29 @@ priv fn collapse_ws_decoded(raw: str, preserve_ws: bool) -> str {
     s.trim()
 }
 
+const MAX_STYLESHEET_SUBRESOURCES: u64 = 6
+const MAX_IMAGE_SUBRESOURCES: u64 = 24
+
+priv fn push_unique_http_url(mut dst: Vec<str>, url: str, cap: u64) {
+    if dst.len() >= cap || url.is_empty() {
+        return
+    }
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return
+    }
+    for existing in dst {
+        if existing == url {
+            return
+        }
+    }
+    dst.push(url.clone())
+}
+
+priv fn ascii_contains_ci(hay: str, needle_lower: str) -> bool {
+    let b: [u8] = hay
+    find_subslice_ci(b, 0, needle_lower) is .Some(_)
+}
+
 priv struct ParsedAttrs {
     id_attr: str
     class_attr: str
@@ -346,6 +369,7 @@ priv struct ParsedAttrs {
     href_attr: str
     src_attr: str
     alt_attr: str
+    rel_attr: str
     self_closing: bool
     next_pos: u64
 }
@@ -363,6 +387,7 @@ priv fn parse_tag_attrs(
     let href_attr: str = ""
     let src_attr: str = ""
     let alt_attr: str = ""
+    let rel_attr: str = ""
     let self_closing: bool = false
     let pos: u64 = start
 
@@ -429,6 +454,7 @@ priv fn parse_tag_attrs(
             "href" => href_attr = move val_str
             "src" => src_attr = move val_str
             "alt" => alt_attr = move val_str
+            "rel" => rel_attr = move val_str
             _ => ()
         }
     }
@@ -440,6 +466,7 @@ priv fn parse_tag_attrs(
         href_attr
         src_attr
         alt_attr
+        rel_attr
         self_closing
         next_pos: pos
     }
@@ -559,6 +586,20 @@ pub fn parse_html(data: [u8], base_url: str) -> blue_blood.dom.tree.DomTree {
                     continue
                 }
 
+                if tag_name == "link" {
+                    if !attrs.href_attr.is_empty() && !attrs.rel_attr.is_empty() {
+                        let resolved_link = resolve_relative_url(base_url, attrs.href_attr)
+                        if ascii_contains_ci(attrs.rel_attr, "stylesheet") {
+                            push_unique_http_url(mut dom.stylesheet_urls, resolved_link, MAX_STYLESHEET_SUBRESOURCES)
+                        } else if ascii_contains_ci(attrs.rel_attr, "icon") && dom.favicon_url.is_empty() {
+                            if resolved_link.starts_with("https://") || resolved_link.starts_with("http://") {
+                                dom.favicon_url = move resolved_link
+                            }
+                        }
+                    }
+                    continue
+                }
+
                 if is_skip_raw_tag(tag_name) {
                     if !attrs.self_closing {
                         pos = skip_raw_element(data, pos, tag_name)
@@ -577,7 +618,9 @@ pub fn parse_html(data: [u8], base_url: str) -> blue_blood.dom.tree.DomTree {
                 let resolved_href = if tag_kind is .A && !attrs.href_attr.is_empty() {
                     resolve_relative_url(base_url, attrs.href_attr)
                 } else if tag_kind is .Img && !attrs.src_attr.is_empty() {
-                    resolve_relative_url(base_url, attrs.src_attr)
+                    let img_u = resolve_relative_url(base_url, attrs.src_attr)
+                    push_unique_http_url(mut dom.image_urls, img_u, MAX_IMAGE_SUBRESOURCES)
+                    move img_u
                 } else {
                     ""
                 }
@@ -637,6 +680,10 @@ pub fn parse_html(data: [u8], base_url: str) -> blue_blood.dom.tree.DomTree {
                 let _ = dom.add_text(parent_id, cleaned)
             }
         }
+    }
+
+    if dom.favicon_url.is_empty() && (base_url.starts_with("https://") || base_url.starts_with("http://")) {
+        dom.favicon_url = resolve_relative_url(base_url, "/favicon.ico")
     }
 
     dom

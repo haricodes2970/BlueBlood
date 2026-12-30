@@ -680,6 +680,7 @@ pub fn on_with_net(
                 match move ev {
                     .Success {
                         tab_id,
+                        kind: _res_kind,
                         final_url,
                         status,
                         content_type,
@@ -698,7 +699,7 @@ pub fn on_with_net(
                             raw_bytes,
                         )
                     }
-                    .Failure { tab_id, url, reason } => {
+                    .Failure { tab_id, kind: _res_kind, url, reason } => {
                         apply_fetch_failure(mut s, tab_id, url, reason)
                     }
                 }

@@ -4,12 +4,22 @@ namespace blue_blood.net.client
 pub const MAX_DOCUMENT_BYTES: u64 = 8_388_608
 const TITLE_SCAN_LIMIT: u64 = 16_384
 
+/// Subresource classification carried across the async `NetBus` worker channels.
+@derive(Copy, Eq, Show)
+pub enum ResourceKind {
+    Document
+    Stylesheet
+    Image
+    Favicon
+}
+
 /// Request job sent from the non-blocking UI thread to the background HTTP worker.
 @derive(Eq, Show)
 pub struct FetchJob {
     pub tab_id: u64
     pub url: str
     pub shields_up: bool
+    pub kind: ResourceKind = .Document
 }
 
 /// Completed network exchange returned from the background worker to the UI thread.
@@ -17,6 +27,7 @@ pub struct FetchJob {
 pub enum FetchOutcome {
     Success {
         tab_id: u64
+        kind: ResourceKind
         final_url: str
         status: u16
         content_type: str
@@ -26,6 +37,7 @@ pub enum FetchOutcome {
     }
     Failure {
         tab_id: u64
+        kind: ResourceKind
         url: str
         reason: str
     }
@@ -209,6 +221,7 @@ pub fn execute_fetch_job(job: FetchJob) -> FetchOutcome needs { http.Client } {
         .Err(err) => {
             return .Failure {
                 tab_id: job.tab_id
+                kind: job.kind
                 url: job.url.clone()
                 reason: err.describe()
             }
@@ -221,17 +234,18 @@ pub fn execute_fetch_job(job: FetchJob) -> FetchOutcome needs { http.Client } {
 
     match decode_wire_body(ce, resp.body.view_of(), MAX_DOCUMENT_BYTES) {
         .Ok((decoded, used_enc)) => {
-            let kind = blue_blood.net.cache.sniff_content_kind(
+            let sniffed = blue_blood.net.cache.sniff_content_kind(
                 if ct.is_empty() { .None } else { .Some(ct.clone()) },
                 decoded.view_of(),
             )
-            let title_hint: Option<str> = if kind is .Html {
+            let title_hint: Option<str> = if (job.kind is .Document) && (sniffed is .Html) {
                 extract_html_title_hint(decoded.view_of())
             } else {
                 .None
             }
             .Success {
                 tab_id: job.tab_id
+                kind: job.kind
                 final_url: final_u
                 status: resp.status
                 content_type: ct
@@ -243,6 +257,7 @@ pub fn execute_fetch_job(job: FetchJob) -> FetchOutcome needs { http.Client } {
         .Err(decode_reason) => {
             .Failure {
                 tab_id: job.tab_id
+                kind: job.kind
                 url: final_u
                 reason: decode_reason
             }
