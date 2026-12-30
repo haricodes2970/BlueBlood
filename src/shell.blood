@@ -22,6 +22,17 @@ pub struct BrowserState {
     pub downloads: Vec<blue_blood.storage.downloads.DownloadRecord>
     pub site_shield_prefs: Vec<blue_blood.storage.settings.SiteShieldPref>
     pub custom_shield_rules: Vec<str>
+    pub history_search_query: str = ""
+    pub bookmark_folder_filter: str = "All"
+    pub shield_rule_draft: str = ""
+    pub home_url_draft: str = "blood://newtab"
+    pub vault_unlocked_key: Option<[u8; 32]> = .None
+    pub vault_pass_draft: str = ""
+    pub vault_origin_draft: str = ""
+    pub vault_user_draft: str = ""
+    pub vault_secret_draft: str = ""
+    pub vault_entries: Vec<(str, str)> = []
+    pub vault_revealed: str = ""
     pub last_bookmarks_json: str
     pub search_engine: blue_blood.url_util.SearchEngine
     pub next_container: blue_blood.tabs.ContainerKind
@@ -119,7 +130,11 @@ pub fn BrowserState.attach_profile_db(mut s: BrowserState, db_path: str) needs {
                 if !saved_bms.is_empty() {
                     let loaded: Vec<blue_blood.msg.BookmarkItem> = Vec.with_capacity<blue_blood.msg.BookmarkItem>(saved_bms.len())
                     for bm in saved_bms {
-                        loaded.push(blue_blood.msg.BookmarkItem { title: bm.title.clone(), url: bm.url.clone() })
+                        loaded.push(blue_blood.msg.BookmarkItem {
+                            title: bm.title.clone()
+                            url: bm.url.clone()
+                            folder: bm.folder.clone()
+                        })
                     }
                     s.bookmarks = move loaded
                 }
@@ -137,7 +152,11 @@ pub fn BrowserState.attach_profile_db(mut s: BrowserState, db_path: str) needs {
                 s.search_engine = cfg.search_engine
                 s.discarder.preset = cfg.idle_preset
                 s.https_upgrader.enabled = cfg.https_first
-                s.tabs.home_url = cfg.home_url
+                s.tabs.home_url = cfg.home_url.clone()
+                s.home_url_draft = cfg.home_url
+            }
+            if (try blue_blood.storage.vault.list_vault_entries(mut conn)) is .Ok(ventries) {
+                s.vault_entries = move ventries
             }
             if (try blue_blood.storage.settings.load_site_shield_prefs(mut conn)) is .Ok(sprefs) {
                 for pref in sprefs {
@@ -808,9 +827,9 @@ priv fn toggle_active_bookmark(mut s: BrowserState) needs { std.sys.Fs, std.sys.
     }
 }
 
-/// Pure state reducer wrapper using `NetBus.Noop`, `Clock.Fixed`, and `MemFs` for offline/headless unit tests.
+/// Pure state reducer wrapper using `NetBus.Noop`, `Clock.Fixed`, `MemFs`, and `crypto.Unaudited` for offline/headless tests.
 pub fn on(mut s: BrowserState, move msg: blue_blood.msg.Msg, mut cmds: ui.Cmds<blue_blood.msg.Msg>) {
-    provide { blue_blood.net.client.NetBus.Noop, std.sys.Clock.Fixed, std.sys.MemFs() } {
+    provide { blue_blood.net.client.NetBus.Noop, std.sys.Clock.Fixed, std.sys.MemFs(), crypto.Unaudited } {
         on_with_net(mut s, move msg, mut cmds)
     }
 }
@@ -820,7 +839,7 @@ pub fn on_with_net(
     mut s: BrowserState,
     move msg: blue_blood.msg.Msg,
     mut cmds: ui.Cmds<blue_blood.msg.Msg>,
-) needs { blue_blood.net.client.NetBus, std.sys.Clock, std.sys.Fs } {
+) needs { blue_blood.net.client.NetBus, std.sys.Clock, std.sys.Fs, crypto.Crypto } {
     match move msg {
         .NewTab => {
             let fresh = blue_blood.url_util.resolve_omnibox("blood://newtab", s.search_engine)
@@ -1200,9 +1219,11 @@ pub fn on_with_net(
             }
         }
         .AddCustomShieldRule { rule } => {
-            let clean = rule.trim()
+            let raw_r = if rule.trim().is_empty() { s.shield_rule_draft.clone() } else { rule }
+            let clean = raw_r.trim()
             if s.blocker.add_rule(clean) {
                 s.custom_shield_rules.push(clean.clone())
+                s.shield_rule_draft = ""
                 if !s.profile_db_path.is_empty() {
                     if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
                         if (try blue_blood.storage.settings.save_custom_shield_rule(mut conn, clean)) is .Err(_) {
@@ -1218,6 +1239,9 @@ pub fn on_with_net(
                 s.status_note = "Ignored invalid or duplicate rule: $clean"
             }
         }
+        .ShieldRuleInputEdited { text } => {
+            s.shield_rule_draft = move text
+        }
         .ToggleBookmarkBar => {
             s.show_bookmark_bar = !s.show_bookmark_bar
             persist_settings_now(mut s)
@@ -1227,11 +1251,71 @@ pub fn on_with_net(
             s.toast_text = s.status_note.clone()
             cmds.after(std.time.millis(2200), .DismissToast)
         }
+        .DeleteBookmark { url } => {
+            let kept: Vec<blue_blood.msg.BookmarkItem> = []
+            for bm in s.bookmarks {
+                if bm.url != url {
+                    kept.push(bm.clone())
+                }
+            }
+            s.bookmarks = move kept
+            persist_bookmark_change(mut s, false, "", url)
+            s.status_note = "Deleted bookmark: $url"
+        }
+        .SelectBookmarkFolder { folder } => {
+            s.bookmark_folder_filter = move folder
+        }
         .ExportBookmarksJson => {
             let exported = blue_blood.storage.bookmarks.export_bookmarks_json(s.bookmarks.view_of())
             let n = exported.len()
             s.last_bookmarks_json = move exported
             s.status_note = "Exported ${s.bookmarks.len()} bookmark(s) to JSON ($n B)"
+        }
+        .HistorySearchEdited { text } => {
+            s.history_search_query = move text
+            if !s.profile_db_path.is_empty() {
+                if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
+                    if (try blue_blood.storage.history.search_history(mut conn, s.history_search_query, 50)) is .Ok(rows) {
+                        s.persistent_history = move rows
+                    }
+                    conn.close()
+                }
+            }
+        }
+        .ClearHistoryRange { hours } => {
+            let now_ms = (std.sys.Clock.now() / 1_000_000).to_i64()
+            let since_ms: i64 = if hours == 0 {
+                0
+            } else {
+                let delta = (hours * 3_600_000).to_i64()
+                if now_ms > delta { now_ms - delta } else { 0 }
+            }
+            if !s.profile_db_path.is_empty() {
+                if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
+                    if (try blue_blood.storage.history.wipe_history_since(mut conn, since_ms)) is .Ok(_) {
+                        if (try blue_blood.storage.history.search_history(mut conn, s.history_search_query, 50)) is .Ok(rows) {
+                            s.persistent_history = move rows
+                        }
+                    }
+                    conn.close()
+                }
+            } else {
+                let kept: Vec<blue_blood.storage.history.HistoryRecord> = []
+                for h in s.persistent_history {
+                    if h.last_visited_ms < since_ms {
+                        kept.push(blue_blood.storage.history.HistoryRecord {
+                            url: h.url.clone()
+                            title: h.title.clone()
+                            visit_count: h.visit_count
+                            last_visited_ms: h.last_visited_ms
+                        })
+                    }
+                }
+                s.persistent_history = move kept
+            }
+            s.status_note = if hours == 0 { "Cleared all browsing history" } else { "Cleared last ${hours}h of history" }
+            s.toast_text = s.status_note.clone()
+            cmds.after(std.time.millis(2200), .DismissToast)
         }
         .WipeAllHistory => {
             if !s.profile_db_path.is_empty() {
@@ -1246,6 +1330,139 @@ pub fn on_with_net(
             }
             s.persistent_history = []
             s.status_note = "Wiped persistent browsing history"
+        }
+        .HomeUrlInputEdited { text } => {
+            s.home_url_draft = move text
+        }
+        .SaveHomeUrl => {
+            let trimmed = s.home_url_draft.trim()
+            if !trimmed.is_empty() {
+                s.tabs.home_url = trimmed.clone()
+                persist_settings_now(mut s)
+                s.status_note = "Saved homepage: $trimmed"
+                s.toast_text = "Homepage saved"
+                cmds.after(std.time.millis(2000), .DismissToast)
+            }
+        }
+        .VaultPassphraseEdited { text } => {
+            s.vault_pass_draft = move text
+        }
+        .VaultUnlock => {
+            let pass = s.vault_pass_draft.trim()
+            if !pass.is_empty() {
+                let salt: [u8] = "blue-blood-vault-salt-v1"
+                let red = std.Redacted.new(pass.clone())
+                match (try blue_blood.storage.vault.derive_master_key(red, salt, 2048)) {
+                    .Ok(k) => {
+                        s.vault_unlocked_key = .Some(k)
+                        s.vault_pass_draft = ""
+                        s.vault_revealed = ""
+                        if !s.profile_db_path.is_empty() {
+                            if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
+                                if (try blue_blood.storage.vault.list_vault_entries(mut conn)) is .Ok(ventries) {
+                                    s.vault_entries = move ventries
+                                }
+                                conn.close()
+                            }
+                        }
+                        s.status_note = "Unlocked AES-256-GCM Password Vault"
+                        s.toast_text = "Password Vault unlocked"
+                        cmds.after(std.time.millis(2000), .DismissToast)
+                    }
+                    .Err(_) => {
+                        s.status_note = "Vault key derivation failed"
+                    }
+                }
+            }
+        }
+        .VaultLock => {
+            s.vault_unlocked_key = .None
+            s.vault_pass_draft = ""
+            s.vault_secret_draft = ""
+            s.vault_revealed = ""
+            s.status_note = "Locked Password Vault (key zeroed)"
+            s.toast_text = "Password Vault locked"
+            cmds.after(std.time.millis(2000), .DismissToast)
+        }
+        .VaultOriginEdited { text } => {
+            s.vault_origin_draft = move text
+        }
+        .VaultUserEdited { text } => {
+            s.vault_user_draft = move text
+        }
+        .VaultSecretEdited { text } => {
+            s.vault_secret_draft = move text
+        }
+        .VaultSaveEntry => {
+            if s.vault_unlocked_key is .Some(key) {
+                let orig = s.vault_origin_draft.trim()
+                let user = s.vault_user_draft.trim()
+                let sec = s.vault_secret_draft.trim()
+                if !orig.is_empty() && !user.is_empty() && !sec.is_empty() && !s.profile_db_path.is_empty() {
+                    let now_ns = std.sys.Clock.now()
+                    let nonce: [u8; 12] = [
+                        (now_ns & 255).to_u8(),
+                        ((now_ns >> 8) & 255).to_u8(),
+                        ((now_ns >> 16) & 255).to_u8(),
+                        ((now_ns >> 24) & 255).to_u8(),
+                        ((now_ns >> 32) & 255).to_u8(),
+                        ((now_ns >> 40) & 255).to_u8(),
+                        0x42u8, 0x42u8, 0x56u8, 0x31u8,
+                        (s.vault_entries.len() & 255).to_u8(),
+                        0xA5u8,
+                    ]
+                    if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
+                        let red = std.Redacted.new(sec.clone())
+                        if (try blue_blood.storage.vault.store_secret(mut conn, key, orig, user, red, nonce)) is .Ok(_) {
+                            if (try blue_blood.storage.vault.list_vault_entries(mut conn)) is .Ok(ventries) {
+                                s.vault_entries = move ventries
+                            }
+                            s.vault_origin_draft = ""
+                            s.vault_user_draft = ""
+                            s.vault_secret_draft = ""
+                            s.status_note = "Encrypted & saved login for $orig"
+                            s.toast_text = "Login encrypted (AES-256-GCM)"
+                            cmds.after(std.time.millis(2200), .DismissToast)
+                        } else {
+                            s.status_note = "Vault encryption write failed"
+                        }
+                        conn.close()
+                    }
+                }
+            }
+        }
+        .VaultRevealEntry { origin, username } => {
+            if s.vault_unlocked_key is .Some(key) && !s.profile_db_path.is_empty() {
+                if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
+                    match (try blue_blood.storage.vault.load_secret(mut conn, key, origin, username)) {
+                        .Ok(.Some(red)) => {
+                            let shown = std.Redacted.expose(red).clone()
+                            s.vault_revealed = "$origin ($username): $shown"
+                            s.status_note = "Decrypted secret for $origin"
+                        }
+                        .Ok(.None) => s.vault_revealed = "(entry not found)"
+                        .Err(_) => {
+                            s.vault_revealed = "Authentication failed (wrong master passphrase)"
+                            s.status_note = "AES-GCM tag verification failed"
+                        }
+                    }
+                    conn.close()
+                }
+            }
+        }
+        .VaultDeleteEntry { origin, username } => {
+            if !s.profile_db_path.is_empty() {
+                if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
+                    if (try blue_blood.storage.vault.delete_vault_entry(mut conn, origin, username)) is .Ok(_) {
+                        if (try blue_blood.storage.vault.list_vault_entries(mut conn)) is .Ok(ventries) {
+                            s.vault_entries = move ventries
+                        }
+                        s.vault_revealed = ""
+                        s.status_note = "Deleted vault entry for $origin"
+                    }
+                    conn.close()
+                }
+            }
         }
         .SavePageDownload => {
             let idx = s.tabs.active_index
@@ -1654,23 +1871,7 @@ pub fn draw(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
                 }
 
                 v.scroll("viewport_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    blue_blood.webui.draw_viewport(
-                        s.tabs,
-                        s.discarder,
-                        s.https_upgrader,
-                        s.blocker,
-                        s.http_cache,
-                        s.media_cache,
-                        s.gpu_textures,
-                        s.find,
-                        s.bookmarks.view_of(),
-                        s.persistent_history.view_of(),
-                        s.downloads.view_of(),
-                        s.omnibox_text,
-                        s.search_engine,
-                        s.theme(),
-                        mut v,
-                    )
+                    blue_blood.webui.draw_viewport(s, mut v)
                 }
 
                 if s.split_view.resolve_secondary_index(s.tabs) is .Some(sec_idx) {

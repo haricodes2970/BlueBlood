@@ -129,3 +129,33 @@ pub fn load_secret(
     let plain_str = b.to_str() ?? ""
     .Some(std.Redacted.new(move plain_str))
 }
+
+/// List stored `(origin, username)` pairs without decrypting any secrets.
+pub fn list_vault_entries(
+    mut db: bsqlite.Database,
+) -> Vec<(str, str)> needs { std.sys.Fs } fails { VaultError } {
+    let rs = match (try db.query("SELECT origin, username FROM vault_entries ORDER BY origin ASC, username ASC")) {
+        .Ok(r) => r
+        .Err(_) => fail VaultError.Db
+    }
+    let out: Vec<(str, str)> = Vec.with_capacity<(str, str)>(rs.rows.len())
+    for row in rs.rows {
+        out.push((blue_blood.storage.db.col_str(row, 0), blue_blood.storage.db.col_str(row, 1)))
+    }
+    out
+}
+
+/// Delete an encrypted credential row from SQLite `vault_entries`.
+pub fn delete_vault_entry(
+    mut db: bsqlite.Database,
+    origin: str,
+    username: str,
+) -> i64 needs { std.sys.Fs } fails { VaultError } {
+    match (try db.exec_params(
+        "DELETE FROM vault_entries WHERE origin = ? AND username = ?",
+        [blue_blood.storage.db.val_text(origin), blue_blood.storage.db.val_text(username)],
+    )) {
+        .Ok(n) => n
+        .Err(_) => fail VaultError.Db
+    }
+}

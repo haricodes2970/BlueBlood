@@ -1,7 +1,7 @@
 namespace blue_blood.phase6_tests
 
 priv fn dispatch(mut s: blue_blood.shell.BrowserState, move msg: blue_blood.msg.Msg) needs { std.sys.Fs, std.sys.Clock } {
-    provide { blue_blood.net.client.NetBus.Noop } {
+    provide { blue_blood.net.client.NetBus.Noop, crypto.Unaudited } {
         let cmds = ui.Cmds.new<blue_blood.msg.Msg>()
         blue_blood.shell.on_with_net(mut s, move msg, mut cmds)
     }

@@ -100,6 +100,8 @@ pub fn rank_commands(
     try_push_scored(mut matcher, needle, "Action", "Sleep All Background Tabs", "Reclaim tab RAM to <1 KB", .RunMsg { msg: .DiscardAllBackground }, mut items)
     try_push_scored(mut matcher, needle, "Action", "Toggle Dark / Light Theme", "Switch browser theme", .RunMsg { msg: .ToggleTheme }, mut items)
     try_push_scored(mut matcher, needle, "Action", "Toggle Vertical / Horizontal Tabs", "Tab strip layout", .RunMsg { msg: .ToggleStripLayout }, mut items)
+    try_push_scored(mut matcher, needle, "Route", "Open Browser Settings", "blood://settings", .Navigate { url: "blood://settings" }, mut items)
+    try_push_scored(mut matcher, needle, "Route", "Open Password Vault", "blood://passwords (AES-256-GCM)", .Navigate { url: "blood://passwords" }, mut items)
     try_push_scored(mut matcher, needle, "Action", "New Work Container Tab", "Orange isolated profile", .RunMsg { msg: .NewTabInContainer { container: .Work } }, mut items)
     try_push_scored(mut matcher, needle, "Action", "New Banking Container Tab", "Green isolated profile", .RunMsg { msg: .NewTabInContainer { container: .Banking } }, mut items)
     try_push_scored(mut matcher, needle, "Action", "New Private (MemFs) Tab", "Zero bytes on disk", .RunMsg { msg: .NewTabInContainer { container: .Private } }, mut items)

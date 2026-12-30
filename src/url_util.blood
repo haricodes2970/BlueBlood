@@ -17,6 +17,8 @@ pub enum InternalRoute {
     History
     Bookmarks
     Downloads
+    Settings
+    Passwords
     Shortcuts
     About
     Unknown
@@ -113,6 +115,8 @@ pub fn InternalRoute.url(route: InternalRoute) -> str {
         .History => "blood://history"
         .Bookmarks => "blood://bookmarks"
         .Downloads => "blood://downloads"
+        .Settings => "blood://settings"
+        .Passwords => "blood://passwords"
         .Shortcuts => "blood://shortcuts"
         .About => "blood://about"
         .Unknown => "blood://about"
@@ -128,6 +132,8 @@ pub fn InternalRoute.title(route: InternalRoute) -> str {
         .History => "Browsing History"
         .Bookmarks => "Bookmarks"
         .Downloads => "Downloads"
+        .Settings => "Settings"
+        .Passwords => "Password Vault"
         .Shortcuts => "Keyboard Shortcuts"
         .About => "About Blue Blood"
         .Unknown => "Unknown Internal Page"
@@ -142,8 +148,10 @@ priv fn parse_route_slug(slug: str) -> InternalRoute {
         "history" => .History
         "bookmarks" => .Bookmarks
         "downloads" => .Downloads
+        "settings" | "prefs" => .Settings
+        "passwords" | "vault" => .Passwords
         "shortcuts" | "keys" | "help" => .Shortcuts
-        "about" | "version" | "settings" => .About
+        "about" | "version" => .About
         _ => .Unknown
     }
 }

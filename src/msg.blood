@@ -5,6 +5,7 @@ namespace blue_blood.msg
 pub struct BookmarkItem {
     pub title: str
     pub url: str
+    pub folder: str = "Bar"
 }
 
 /// Unidirectional UI message protocol for Blue Blood's native Linux shell.
@@ -60,10 +61,26 @@ pub enum Msg {
     ToggleHttpsUpgrade
     ToggleHttpsExceptionActive
     AddCustomShieldRule { rule: str }
+    ShieldRuleInputEdited { text: str }
     ToggleBookmarkBar
     ToggleBookmarkActive
+    DeleteBookmark { url: str }
+    SelectBookmarkFolder { folder: str }
     ExportBookmarksJson
+    HistorySearchEdited { text: str }
+    ClearHistoryRange { hours: u64 }
     WipeAllHistory
+    HomeUrlInputEdited { text: str }
+    SaveHomeUrl
+    VaultPassphraseEdited { text: str }
+    VaultUnlock
+    VaultLock
+    VaultOriginEdited { text: str }
+    VaultUserEdited { text: str }
+    VaultSecretEdited { text: str }
+    VaultSaveEntry
+    VaultRevealEntry { origin: str, username: str }
+    VaultDeleteEntry { origin: str, username: str }
     SavePageDownload
     SaveSessionNow
     ToggleReadingListActive

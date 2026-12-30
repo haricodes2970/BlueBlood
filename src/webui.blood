@@ -269,6 +269,22 @@ priv fn draw_newtab(
                 ghost_btn_st,
                 .ToggleCommander,
             )
+            v.button_box(
+                "sd_settings",
+                "Settings",
+                .Hug,
+                .Fixed { pt: 30.0 },
+                ghost_btn_st,
+                .QuickNavigate { raw: "blood://settings" },
+            )
+            v.button_box(
+                "sd_vault",
+                "Passwords",
+                .Hug,
+                .Fixed { pt: 30.0 },
+                ghost_btn_st,
+                .QuickNavigate { raw: "blood://passwords" },
+            )
         }
 
         v.row("ntp_telemetry_pill", ui.Box { style: pill_footer_st, gap: 10.0, align: .Center }) { mut v =>
@@ -391,6 +407,8 @@ priv fn draw_shields_page(
     active_tab: blue_blood.tabs.Tab,
     https_up: blue_blood.shields.https_upgrade.HttpsUpgrader,
     blocker: blue_blood.shields.blocker.ShieldsBlocker,
+    shield_rule_draft: str,
+    custom_rules: [str],
     p: blue_blood.theme.tokens.ThemePalette,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
@@ -403,7 +421,19 @@ priv fn draw_shields_page(
     let sec_st = v.style(blue_blood.theme.tokens.secondary_pill_style(p))
     let ghost_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
     let danger_st = v.style(blue_blood.theme.tokens.danger_pill_style(p))
+    let field_st = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 6.0)
+        corners: .Rounded
+        radius: 8.0
+        bg: .Some(p.surface_alt)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+        color: .Some(p.text_primary)
+        caret_ink: .Some(p.accent_hi)
+        font: ui.Font.sized(13.0, 4u8)
+    })
     let body_st = v.style(ui.Style { font: ui.Font.sized(13.5, 0u8), color: .Some(p.text_primary) })
+    let rule_st = v.style(ui.Style { font: ui.Font.sized(12.5, 4u8), color: .Some(p.accent_hi) })
 
     v.col("shields_page_wrap", ui.Box { w: .Fill, pad: ui.Insets.xy(28.0, 24.0), align: .Center }) { mut v =>
         v.col("shields_card", ui.Box { style: card_st, w: .Fill, max_w: 940.0, gap: 12.0 }) { mut v =>
@@ -472,6 +502,28 @@ priv fn draw_shields_page(
                     .QuickNavigate { raw: "https://stats.g.doubleclick.net/pixel.js" },
                 )
             }
+            v.row("sh_custom_form", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.field(
+                    "sh_rule_input",
+                    "Add custom EasyList rule (e.g. ||tracker.example^ or @@||good.example^)",
+                    shield_rule_draft,
+                    ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: field_st },
+                ) { move next => blue_blood.msg.Msg.ShieldRuleInputEdited { text: move next } }
+                v.button_box(
+                    "sh_rule_add",
+                    "Add Rule",
+                    .Hug,
+                    .Fixed { pt: 32.0 },
+                    prim_st,
+                    .AddCustomShieldRule { rule: "" },
+                )
+            }
+            if !custom_rules.is_empty() {
+                v.text("sh_custom_hdr", "Persisted Custom Rules (${custom_rules.len()}):", body_st)
+                for i in 0..custom_rules.len() {
+                    v.text("sh_cr_$i", "  •  ${custom_rules[i]}", rule_st)
+                }
+            }
         }
     }
 }
@@ -480,12 +532,25 @@ priv fn draw_history_page(
     active_tab: blue_blood.tabs.Tab,
     closed_count: u64,
     persistent_history: [blue_blood.storage.history.HistoryRecord],
+    search_query: str,
     p: blue_blood.theme.tokens.ThemePalette,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
     let card_st = v.style(blue_blood.theme.tokens.glass_card_style(p))
+    let sec_st = v.style(blue_blood.theme.tokens.secondary_pill_style(p))
     let ghost_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
     let danger_st = v.style(blue_blood.theme.tokens.danger_pill_style(p))
+    let field_st = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 6.0)
+        corners: .Rounded
+        radius: 8.0
+        bg: .Some(p.surface_alt)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+        color: .Some(p.text_primary)
+        caret_ink: .Some(p.accent_hi)
+        font: ui.Font.sized(13.0, 0u8)
+    })
     let row_st = v.style(ui.Style {
         pad: ui.Insets.xy(12.0, 6.0)
         corners: .Rounded
@@ -503,8 +568,17 @@ priv fn draw_history_page(
                 "Persisted sites: ${persistent_history.len()}  •  Tab stack: ${active_tab.nav_stack.len()}  •  Closed tabs: $closed_count",
                 p,
             )
-            v.row("hist_actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                v.button_box("hist_wipe_btn", "Wipe All History", .Hug, .Fixed { pt: 30.0 }, danger_st, .WipeAllHistory)
+            v.row("hist_actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.field(
+                    "hist_search_field",
+                    "Search browsing history by title or URL...",
+                    search_query,
+                    ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: field_st },
+                ) { move next => blue_blood.msg.Msg.HistorySearchEdited { text: move next } }
+                v.button_box("hist_clr_1h", "Clear 1h", .Hug, .Fixed { pt: 30.0 }, sec_st, .ClearHistoryRange { hours: 1 })
+                v.button_box("hist_clr_24h", "Clear 24h", .Hug, .Fixed { pt: 30.0 }, sec_st, .ClearHistoryRange { hours: 24 })
+                v.button_box("hist_clr_7d", "Clear 7d", .Hug, .Fixed { pt: 30.0 }, sec_st, .ClearHistoryRange { hours: 168 })
+                v.button_box("hist_wipe_btn", "Wipe All", .Hug, .Fixed { pt: 30.0 }, danger_st, .WipeAllHistory)
             }
             for i in 0..persistent_history.len() {
                 let target = persistent_history[i].url.clone()
@@ -535,11 +609,14 @@ priv fn draw_history_page(
 
 priv fn draw_bookmarks_page(
     bookmarks: [blue_blood.msg.BookmarkItem],
+    folder_filter: str,
     p: blue_blood.theme.tokens.ThemePalette,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
     let card_st = v.style(blue_blood.theme.tokens.glass_card_style(p))
+    let prim_st = v.style(blue_blood.theme.tokens.primary_pill_style(p))
     let sec_st = v.style(blue_blood.theme.tokens.secondary_pill_style(p))
+    let danger_st = v.style(blue_blood.theme.tokens.danger_pill_style(p))
     let row_st = v.style(ui.Style {
         pad: ui.Insets.xy(12.0, 8.0)
         corners: .Rounded
@@ -554,21 +631,234 @@ priv fn draw_bookmarks_page(
             draw_card_header(
                 mut v,
                 "bm",
-                "blood://bookmarks — Saved Bookmarks (SQLite)",
-                "Total saved bookmarks: ${bookmarks.len()}  •  Press Ctrl+D or click the gold Star inside the Omnibox to toggle",
+                "blood://bookmarks — Saved Bookmarks & Folders (SQLite)",
+                "Total saved bookmarks: ${bookmarks.len()}  •  Active folder: $folder_filter",
                 p,
             )
-            v.row("bm_actions", ui.Box { gap: 8.0 }) { mut v =>
-                v.button_box("bm_export_json", "Export Bookmarks JSON", .Hug, .Fixed { pt: 30.0 }, sec_st, .ExportBookmarksJson)
+            v.row("bm_actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.button_box("bm_f_all", "All", .Hug, .Fixed { pt: 28.0 }, if folder_filter == "All" { prim_st } else { sec_st }, .SelectBookmarkFolder { folder: "All" })
+                v.button_box("bm_f_bar", "Bar", .Hug, .Fixed { pt: 28.0 }, if folder_filter == "Bar" { prim_st } else { sec_st }, .SelectBookmarkFolder { folder: "Bar" })
+                v.button_box("bm_f_work", "Work", .Hug, .Fixed { pt: 28.0 }, if folder_filter == "Work" { prim_st } else { sec_st }, .SelectBookmarkFolder { folder: "Work" })
+                v.button_box("bm_f_read", "Reading", .Hug, .Fixed { pt: 28.0 }, if folder_filter == "Reading" { prim_st } else { sec_st }, .SelectBookmarkFolder { folder: "Reading" })
+                v.button_box("bm_export_json", "Export Bookmarks JSON", .Hug, .Fixed { pt: 28.0 }, sec_st, .ExportBookmarksJson)
             }
             for i in 0..bookmarks.len() {
+                if folder_filter != "All" && bookmarks[i].folder != folder_filter {
+                    continue
+                }
                 let target = bookmarks[i].url.clone()
                 v.row("bm_page_row_$i", ui.Box { style: row_st, w: .Fill, gap: 10.0, align: .Center, justify: .SpaceBetween }) { mut v =>
                     v.col("bm_info_$i", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                        v.text("bm_ti_$i", bookmarks[i].title, title_st)
+                        v.text("bm_ti_$i", "[${bookmarks[i].folder}] ${bookmarks[i].title}", title_st)
                         v.text("bm_ur_$i", bookmarks[i].url, url_st)
                     }
-                    v.button_box("bm_open_$i", "Open", .Hug, .Fixed { pt: 28.0 }, sec_st, .QuickNavigate { raw: target })
+                    v.row("bm_rbtn_$i", ui.Box { gap: 6.0 }) { mut v =>
+                        v.button_box("bm_open_$i", "Open", .Hug, .Fixed { pt: 28.0 }, sec_st, .QuickNavigate { raw: target.clone() })
+                        v.button_box("bm_del_$i", "Delete", .Hug, .Fixed { pt: 28.0 }, danger_st, .DeleteBookmark { url: target })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_settings_page(
+    s: blue_blood.shell.BrowserState,
+    p: blue_blood.theme.tokens.ThemePalette,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    let card_st = v.style(blue_blood.theme.tokens.glass_card_style(p))
+    let prim_st = v.style(blue_blood.theme.tokens.primary_pill_style(p))
+    let sec_st = v.style(blue_blood.theme.tokens.secondary_pill_style(p))
+    let danger_st = v.style(blue_blood.theme.tokens.danger_pill_style(p))
+    let row_st = v.style(ui.Style {
+        pad: ui.Insets.xy(14.0, 10.0)
+        corners: .Rounded
+        radius: 10.0
+        bg: .Some(p.surface_alt)
+    })
+    let field_st = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 6.0)
+        corners: .Rounded
+        radius: 8.0
+        bg: .Some(p.surface_bg)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+        color: .Some(p.text_primary)
+        caret_ink: .Some(p.accent_hi)
+        font: ui.Font.sized(13.0, 0u8)
+    })
+    let lbl_st = v.style(ui.Style { font: ui.Font.sized(13.5, 2u8), color: .Some(p.text_primary) })
+    let sub_st = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(p.text_muted) })
+
+    v.col("settings_wrap", ui.Box { w: .Fill, pad: ui.Insets.xy(28.0, 24.0), align: .Center }) { mut v =>
+        v.col("settings_card", ui.Box { style: card_st, w: .Fill, max_w: 940.0, gap: 12.0 }) { mut v =>
+            draw_card_header(
+                mut v,
+                "cfg",
+                "blood://settings — BlueBlood Browser Preferences (SQLite WAL)",
+                "Every toggle persists automatically to your local SQLite profile database",
+                p,
+            )
+            v.row("cfg_theme_row", ui.Box { style: row_st, w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.col("cfg_th_l", ui.Box { gap: 2.0 }) { mut v =>
+                    v.text("cfg_th_t", "Warm Blue Theme", lbl_st)
+                    v.text("cfg_th_s", if s.dark_mode { "Active: Sapphire & Twilight (Dark)" } else { "Active: Warm Porcelain (Light)" }, sub_st)
+                }
+                v.button_box("cfg_th_btn", if s.dark_mode { "Switch to Light" } else { "Switch to Dark" }, .Hug, .Fixed { pt: 30.0 }, sec_st, .ToggleTheme)
+            }
+            v.row("cfg_tabs_row", ui.Box { style: row_st, w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.col("cfg_tb_l", ui.Box { gap: 2.0 }) { mut v =>
+                    v.text("cfg_tb_t", "Tab Strip Layout & Bookmark Bar", lbl_st)
+                    v.text("cfg_tb_s", "Layout: ${s.tabs.layout.label()}  •  Bookmark Bar: ${if s.show_bookmark_bar { "Visible" } else { "Hidden" }}", sub_st)
+                }
+                v.row("cfg_tb_btns", ui.Box { gap: 8.0 }) { mut v =>
+                    v.button_box("cfg_tb_lay", "Toggle Vertical Tabs", .Hug, .Fixed { pt: 30.0 }, sec_st, .ToggleStripLayout)
+                    v.button_box("cfg_tb_bm", "Toggle Bookmark Bar", .Hug, .Fixed { pt: 30.0 }, sec_st, .ToggleBookmarkBar)
+                }
+            }
+            v.row("cfg_search_row", ui.Box { style: row_st, w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.col("cfg_se_l", ui.Box { gap: 2.0 }) { mut v =>
+                    v.text("cfg_se_t", "Default Search Engine & Auto-Sleep Policy", lbl_st)
+                    v.text("cfg_se_s", "Search: ${s.search_engine.label()}  •  Idle Tab Auto-Sleep: ${s.discarder.preset.label()}", sub_st)
+                }
+                v.row("cfg_se_btns", ui.Box { gap: 8.0 }) { mut v =>
+                    v.button_box("cfg_se_btn", "Cycle Search Engine", .Hug, .Fixed { pt: 30.0 }, sec_st, .CycleSearchEngine)
+                    v.button_box("cfg_sl_btn", "Cycle Auto-Sleep", .Hug, .Fixed { pt: 30.0 }, sec_st, .CycleIdleSleepPreset)
+                }
+            }
+            v.row("cfg_home_row", ui.Box { style: row_st, w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                v.text("cfg_hm_t", "Homepage:", lbl_st)
+                v.field(
+                    "cfg_home_field",
+                    "blood://newtab",
+                    s.home_url_draft,
+                    ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: field_st },
+                ) { move next => blue_blood.msg.Msg.HomeUrlInputEdited { text: move next } }
+                v.button_box("cfg_home_save", "Save Homepage", .Hug, .Fixed { pt: 32.0 }, prim_st, .SaveHomeUrl)
+            }
+            v.row("cfg_priv_row", ui.Box { style: row_st, w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.col("cfg_pr_l", ui.Box { gap: 2.0 }) { mut v =>
+                    v.text("cfg_pr_t", "Privacy, HTTPS-First & Clear Browsing Data", lbl_st)
+                    v.text("cfg_pr_s", "HTTPS-First: ${if s.https_upgrader.enabled { "ON" } else { "OFF" }}  •  Custom Shield Rules: ${s.custom_shield_rules.len()}", sub_st)
+                }
+                v.row("cfg_pr_btns", ui.Box { gap: 6.0 }) { mut v =>
+                    v.button_box("cfg_https", if s.https_upgrader.enabled { "HTTPS-First: ON" } else { "HTTPS-First: OFF" }, .Hug, .Fixed { pt: 30.0 }, prim_st, .ToggleHttpsUpgrade)
+                    v.button_box("cfg_pw", "Open Password Vault", .Hug, .Fixed { pt: 30.0 }, sec_st, .QuickNavigate { raw: "blood://passwords" })
+                    v.button_box("cfg_clr_24", "Clear Last 24h", .Hug, .Fixed { pt: 30.0 }, danger_st, .ClearHistoryRange { hours: 24 })
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_passwords_page(
+    s: blue_blood.shell.BrowserState,
+    p: blue_blood.theme.tokens.ThemePalette,
+    mut v: ui.View<blue_blood.msg.Msg>,
+) {
+    let card_st = v.style(blue_blood.theme.tokens.glass_card_style(p))
+    let prim_st = v.style(blue_blood.theme.tokens.primary_pill_style(p))
+    let sec_st = v.style(blue_blood.theme.tokens.secondary_pill_style(p))
+    let danger_st = v.style(blue_blood.theme.tokens.danger_pill_style(p))
+    let row_st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 8.0)
+        corners: .Rounded
+        radius: 8.0
+        bg: .Some(p.surface_alt)
+    })
+    let field_st = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 6.0)
+        corners: .Rounded
+        radius: 8.0
+        bg: .Some(p.surface_alt)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+        color: .Some(p.text_primary)
+        caret_ink: .Some(p.accent_hi)
+        font: ui.Font.sized(13.0, 0u8)
+    })
+    let lbl_st = v.style(ui.Style { font: ui.Font.sized(13.5, 2u8), color: .Some(p.text_primary) })
+    let sub_st = v.style(ui.Style { font: ui.Font.sized(12.5, 0u8), color: .Some(p.text_secondary) })
+    let unlocked = s.vault_unlocked_key is .Some(_)
+
+    v.col("vault_wrap", ui.Box { w: .Fill, pad: ui.Insets.xy(28.0, 24.0), align: .Center }) { mut v =>
+        v.col("vault_card", ui.Box { style: card_st, w: .Fill, max_w: 940.0, gap: 12.0 }) { mut v =>
+            draw_card_header(
+                mut v,
+                "vlt",
+                "blood://passwords — AES-256-GCM Hardware-Accelerated Vault",
+                "Status: ${if unlocked { "UNLOCKED" } else { "LOCKED" }}  •  Stored Logins: ${s.vault_entries.len()}  •  OpenSSL 3 PBKDF2 + AES-256-GCM + std.Redacted<str>",
+                p,
+            )
+            if !unlocked {
+                v.row("vlt_unlock_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    v.field(
+                        "vlt_pass_field",
+                        "Enter master passphrase to unlock AES-256-GCM vault...",
+                        s.vault_pass_draft,
+                        ui.FieldSpec { w: .Fill, h: .Fixed { pt: 34.0 }, style: field_st },
+                    ) { move next => blue_blood.msg.Msg.VaultPassphraseEdited { text: move next } }
+                    v.button_box("vlt_unlock_btn", "Unlock Vault", .Hug, .Fixed { pt: 34.0 }, prim_st, .VaultUnlock)
+                }
+            } else {
+                v.row("vlt_top_bar", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    draw_badge(mut v, "vlt_ok_b", "Vault Unlocked (Key in RAM)", p, p.secure_green)
+                    v.button_box("vlt_lock_btn", "Lock Vault & Wipe Key", .Hug, .Fixed { pt: 30.0 }, danger_st, .VaultLock)
+                }
+                v.row("vlt_add_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    v.field(
+                        "vlt_orig_f",
+                        "Origin (https://github.com)",
+                        s.vault_origin_draft,
+                        ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: field_st },
+                    ) { move next => blue_blood.msg.Msg.VaultOriginEdited { text: move next } }
+                    v.field(
+                        "vlt_user_f",
+                        "Username",
+                        s.vault_user_draft,
+                        ui.FieldSpec { w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 32.0 }, style: field_st },
+                    ) { move next => blue_blood.msg.Msg.VaultUserEdited { text: move next } }
+                    v.field(
+                        "vlt_sec_f",
+                        "Password / Token",
+                        s.vault_secret_draft,
+                        ui.FieldSpec { w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 32.0 }, style: field_st },
+                    ) { move next => blue_blood.msg.Msg.VaultSecretEdited { text: move next } }
+                    v.button_box("vlt_save_btn", "Encrypt & Save", .Hug, .Fixed { pt: 32.0 }, prim_st, .VaultSaveEntry)
+                }
+                if !s.vault_revealed.is_empty() {
+                    v.row("vlt_rev_row", ui.Box { style: row_st, w: .Fill }) { mut v =>
+                        v.text("vlt_rev_t", "Revealed: ${s.vault_revealed}", lbl_st)
+                    }
+                }
+                if s.vault_entries.is_empty() {
+                    v.text("vlt_empty", "No credentials stored yet. Add an entry above to seal with OpenSSL 3 AES-256-GCM.", sub_st)
+                } else {
+                    for i in 0..s.vault_entries.len() {
+                        let (orig, uname) = s.vault_entries[i]
+                        v.row("vlt_e_$i", ui.Box { style: row_st, w: .Fill, gap: 10.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                            v.text("vlt_et_$i", "$orig  •  $uname", lbl_st)
+                            v.row("vlt_eb_$i", ui.Box { gap: 6.0 }) { mut v =>
+                                v.button_box(
+                                    "vlt_rev_$i",
+                                    "Reveal",
+                                    .Hug,
+                                    .Fixed { pt: 26.0 },
+                                    sec_st,
+                                    .VaultRevealEntry { origin: orig.clone(), username: uname.clone() },
+                                )
+                                v.button_box(
+                                    "vlt_del_$i",
+                                    "Delete",
+                                    .Hug,
+                                    .Fixed { pt: 26.0 },
+                                    danger_st,
+                                    .VaultDeleteEntry { origin: orig.clone(), username: uname.clone() },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1110,44 +1400,48 @@ pub fn draw_split_secondary(
     }
 }
 
-/// Render the active tab's Warm Blue content pane (zero-JS `blood://` pages or full-bleed external view).
+/// Render the active tab's Warm Blue content pane (zero-JS `blood://` pages or styled external view).
 pub fn draw_viewport(
-    tabs: blue_blood.tabs.TabManager,
-    discarder: blue_blood.discarder.IdleDiscarder,
-    https_up: blue_blood.shields.https_upgrade.HttpsUpgrader,
-    blocker: blue_blood.shields.blocker.ShieldsBlocker,
-    http_cache: blue_blood.net.cache.HttpResponseCache,
-    media_cache: blue_blood.paint.media_cache.MediaCache,
-    gpu_textures: blue_blood.paint.gpu_textures.GpuTextureLedger,
-    find_state: blue_blood.find.FindState,
-    bookmarks: [blue_blood.msg.BookmarkItem],
-    persistent_history: [blue_blood.storage.history.HistoryRecord],
-    downloads: [blue_blood.storage.downloads.DownloadRecord],
-    omnibox_text: str,
-    engine: blue_blood.url_util.SearchEngine,
-    theme: ui.tokens.Theme,
+    s: blue_blood.shell.BrowserState,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
-    if tabs.active_index >= tabs.tabs.len() {
+    if s.tabs.active_index >= s.tabs.tabs.len() {
         return
     }
-    let p = blue_blood.theme.tokens.ThemePalette.of(theme is .Dark)
-    let idx = tabs.active_index
-    match tabs.tabs[idx].kind {
+    let p = blue_blood.theme.tokens.ThemePalette.of(s.dark_mode)
+    let idx = s.tabs.active_index
+    match s.tabs.tabs[idx].kind {
         .Internal { route } => {
             match route {
-                .NewTab => draw_newtab(tabs, omnibox_text, engine, p, mut v)
-                .Memory => draw_memory_page(tabs, discarder, http_cache, media_cache, gpu_textures, blocker, p, mut v)
-                .Shields => draw_shields_page(tabs.tabs[idx], https_up, blocker, p, mut v)
-                .History => draw_history_page(tabs.tabs[idx], tabs.closed_tabs.len(), persistent_history, p, mut v)
-                .Bookmarks => draw_bookmarks_page(bookmarks, p, mut v)
+                .NewTab => draw_newtab(s.tabs, s.omnibox_text, s.search_engine, p, mut v)
+                .Memory => draw_memory_page(s.tabs, s.discarder, s.http_cache, s.media_cache, s.gpu_textures, s.blocker, p, mut v)
+                .Shields => draw_shields_page(
+                    s.tabs.tabs[idx],
+                    s.https_upgrader,
+                    s.blocker,
+                    s.shield_rule_draft,
+                    s.custom_shield_rules.view_of(),
+                    p,
+                    mut v,
+                )
+                .History => draw_history_page(
+                    s.tabs.tabs[idx],
+                    s.tabs.closed_tabs.len(),
+                    s.persistent_history.view_of(),
+                    s.history_search_query,
+                    p,
+                    mut v,
+                )
+                .Bookmarks => draw_bookmarks_page(s.bookmarks.view_of(), s.bookmark_folder_filter, p, mut v)
+                .Settings => draw_settings_page(s, p, mut v)
+                .Passwords => draw_passwords_page(s, p, mut v)
                 .Shortcuts => draw_shortcuts_page(p, mut v)
-                .Downloads => draw_downloads_page(downloads, p, mut v)
+                .Downloads => draw_downloads_page(s.downloads.view_of(), p, mut v)
                 .About | .Unknown => draw_about_page(p, mut v)
             }
         }
         .HttpUrl { .. } | .SearchQuery => {
-            draw_external_viewport(tabs.tabs[idx], gpu_textures, find_state, engine, p, mut v)
+            draw_external_viewport(s.tabs.tabs[idx], s.gpu_textures, s.find, s.search_engine, p, mut v)
         }
     }
 }
