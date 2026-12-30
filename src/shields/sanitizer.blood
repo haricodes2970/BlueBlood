@@ -120,7 +120,7 @@ pub fn sanitize_url(raw_url: str) -> SanitizeResult {
         if pair.is_empty() {
             kept.push(pair.clone())
         } else {
-            let k = param_key(pair.clone())
+            let k = param_key(pair)
             if is_tracking_param(k) {
                 stripped += 1
             } else {

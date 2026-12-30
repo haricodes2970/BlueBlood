@@ -167,32 +167,53 @@ priv fn draw_memory_page(
 
 priv fn draw_shields_page(
     active_tab: blue_blood.tabs.Tab,
+    https_up: blue_blood.shields.https_upgrade.HttpsUpgrader,
     theme: ui.tokens.Theme,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
     let state_word = if active_tab.shields_up { "ENABLED" } else { "DISABLED" }
     let hdrs = blue_blood.shields.sanitizer.privacy_headers(active_tab.shields_up)
+    let host = blue_blood.url_util.extract_host(active_tab.url)
+    let exempted = https_up.has_exception(host)
     ui.kit.card_titled(
         mut v,
         "shields_card",
         "blood://shields - Pre-Socket Privacy & Ad-Block Architecture",
-        "Current Tab Shields: $state_word | Blocked Trackers & Subresources: ${active_tab.shields_blocked} | Outgoing Headers: ${hdrs.len()}",
+        "Current Tab Shields: $state_word | Blocked: ${active_tab.shields_blocked} | HTTPS Upgrades: ${https_up.total_upgrades} | Headers: ${hdrs.len()}",
         .Elevated,
         theme,
     ) { mut v =>
         v.col("shields_list", ui.Box { gap: 8.0 }) { mut v =>
-            v.label("1. Pre-Socket Filter Gate (Phase 2): Bloom Sketch + Radix Trie blocks trackers before DNS/TLS connect.")
-            v.label("2. URL Query Sanitizer (Phase 2): Strips utm_*, fbclid, gclid, mc_eid, and msclkid parameters.")
-            v.label("3. HTTPS-First Omnibox (Active Now): Bare domains automatically upgrade to https://.")
-            v.label("4. Container Partitioning (Active Now): Personal, Work, and Private (MemFs) tab isolation.")
-            ui.kit.button(
-                mut v,
-                "shields_toggle_page_btn",
-                if active_tab.shields_up { "Disable Shields for Active Tab" } else { "Enable Shields for Active Tab" },
-                ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
-                theme,
-                .ToggleShieldsActive,
-            )
+            v.label("1. Pre-Socket Filter Gate (Sub-phase 2.4): Bloom Sketch + Radix Trie blocks trackers before DNS/TLS connect.")
+            v.label("2. URL Query Sanitizer & De-AMP (Active): Strips utm_*, fbclid, gclid, mc_eid, msclkid & unwinds AMP wrappers.")
+            v.label("3. HTTPS-First Upgrader (Active): Policy=${if https_up.enabled { \"ON\" } else { \"OFF\" }} | Host Exceptions=${https_up.exceptions.len()}")
+            v.label("4. Container Partitioning (Active): Personal, Work, and Private (MemFs) tab isolation.")
+            v.row("shields_actions_row", ui.Box { gap: 8.0 }) { mut v =>
+                ui.kit.button(
+                    mut v,
+                    "shields_toggle_page_btn",
+                    if active_tab.shields_up { "Disable Shields for Tab" } else { "Enable Shields for Tab" },
+                    ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
+                    theme,
+                    .ToggleShieldsActive,
+                )
+                ui.kit.button(
+                    mut v,
+                    "https_toggle_btn",
+                    if https_up.enabled { "HTTPS-First: ON" } else { "HTTPS-First: OFF" },
+                    ui.kit.ButtonStyle { kind: if https_up.enabled { .Primary } else { .Ghost }, size: .Sm },
+                    theme,
+                    .ToggleHttpsUpgrade,
+                )
+                ui.kit.button(
+                    mut v,
+                    "https_exempt_btn",
+                    if exempted { "Re-enable HTTPS for $host" } else { "Exempt $host (Allow HTTP)" },
+                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+                    theme,
+                    .ToggleHttpsExceptionActive,
+                )
+            }
         }
     }
 }
@@ -384,6 +405,7 @@ priv fn draw_external_viewport(
 /// Render the active tab's content pane (either zero-JS `blood://` native page or external target card).
 pub fn draw_viewport(
     tabs: blue_blood.tabs.TabManager,
+    https_up: blue_blood.shields.https_upgrade.HttpsUpgrader,
     bookmarks: [blue_blood.msg.BookmarkItem],
     engine: blue_blood.url_util.SearchEngine,
     theme: ui.tokens.Theme,
@@ -398,7 +420,7 @@ pub fn draw_viewport(
             match route {
                 .NewTab => draw_newtab(tabs, engine, theme, mut v)
                 .Memory => draw_memory_page(tabs, theme, mut v)
-                .Shields => draw_shields_page(tabs.tabs[idx], theme, mut v)
+                .Shields => draw_shields_page(tabs.tabs[idx], https_up, theme, mut v)
                 .History => draw_history_page(tabs.tabs[idx], tabs.closed_tabs.len(), theme, mut v)
                 .Bookmarks => draw_bookmarks_page(bookmarks, theme, mut v)
                 .Shortcuts => draw_shortcuts_page(theme, mut v)

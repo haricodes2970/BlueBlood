@@ -3,6 +3,7 @@ namespace blue_blood.shell
 /// Root state for one Blue Blood browser window.
 pub struct BrowserState {
     pub tabs: blue_blood.tabs.TabManager
+    pub https_upgrader: blue_blood.shields.https_upgrade.HttpsUpgrader
     pub omnibox_text: str
     pub search_engine: blue_blood.url_util.SearchEngine
     pub next_container: blue_blood.tabs.ContainerKind
@@ -28,6 +29,7 @@ pub fn BrowserState.new() -> BrowserState {
     let active_url = tabs.active_url()
     BrowserState {
         tabs
+        https_upgrader: blue_blood.shields.https_upgrade.HttpsUpgrader.new()
         omnibox_text: active_url
         search_engine: .BraveSearch
         next_container: .Personal
@@ -60,6 +62,24 @@ pub fn BrowserState.is_active_bookmarked(s: BrowserState) -> bool {
         }
     }
     false
+}
+
+priv fn resolve_with_shields(mut s: BrowserState, raw: str) -> blue_blood.url_util.ResolvedInput {
+    let idx = s.tabs.active_index
+    let shields_up = idx >= s.tabs.tabs.len() || s.tabs.tabs[idx].shields_up
+    let res = blue_blood.url_util.resolve_omnibox(raw, s.search_engine)
+    if res.kind is .HttpUrl { secure } && !secure {
+        let up = s.https_upgrader.apply(res.url, shields_up)
+        if up.upgraded {
+            return blue_blood.url_util.ResolvedInput {
+                url: up.url
+                kind: .HttpUrl { secure: true }
+                display_title: res.display_title
+                sanitized_count: res.sanitized_count
+            }
+        }
+    }
+    res
 }
 
 priv fn sync_omnibox_from_active(mut s: BrowserState) {
@@ -174,14 +194,14 @@ pub fn on(mut s: BrowserState, move msg: blue_blood.msg.Msg, mut cmds: ui.Cmds<b
             s.omnibox_text = move text
         }
         .SubmitOmnibox => {
-            let resolved = blue_blood.url_util.resolve_omnibox(s.omnibox_text.clone(), s.search_engine)
+            let resolved = resolve_with_shields(mut s, s.omnibox_text.clone())
             let dest = resolved.url.clone()
             s.tabs.navigate_active(move resolved)
             sync_omnibox_from_active(mut s)
             s.status_note = "Navigated to $dest"
         }
         .QuickNavigate { raw } => {
-            let resolved = blue_blood.url_util.resolve_omnibox(raw, s.search_engine)
+            let resolved = resolve_with_shields(mut s, raw)
             let dest = resolved.url.clone()
             s.tabs.navigate_active(move resolved)
             sync_omnibox_from_active(mut s)
@@ -220,6 +240,20 @@ pub fn on(mut s: BrowserState, move msg: blue_blood.msg.Msg, mut cmds: ui.Cmds<b
             s.tabs.toggle_shields_active()
             let up = s.tabs.tabs[s.tabs.active_index].shields_up
             s.status_note = if up { "Shields UP for active site" } else { "Shields DOWN for active site" }
+        }
+        .ToggleHttpsUpgrade => {
+            s.https_upgrader.enabled = !s.https_upgrader.enabled
+            s.status_note = if s.https_upgrader.enabled { "HTTPS-First Upgrade ON" } else { "HTTPS-First Upgrade OFF" }
+        }
+        .ToggleHttpsExceptionActive => {
+            let host = blue_blood.url_util.extract_host(s.tabs.active_url())
+            if s.https_upgrader.has_exception(host) {
+                s.https_upgrader.remove_exception(host)
+                s.status_note = "Removed HTTPS exception for $host"
+            } else {
+                s.https_upgrader.add_exception(host)
+                s.status_note = "Added HTTP fallback exception for $host"
+            }
         }
         .ToggleBookmarkBar => {
             s.show_bookmark_bar = !s.show_bookmark_bar
@@ -508,6 +542,7 @@ pub fn draw(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
             v.scroll("viewport_scroll", ui.Box { style: content_pad, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
                 blue_blood.webui.draw_viewport(
                     s.tabs,
+                    s.https_upgrader,
                     s.bookmarks.view_of(),
                     s.search_engine,
                     s.theme(),

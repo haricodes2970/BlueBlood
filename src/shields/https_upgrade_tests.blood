@@ -1,0 +1,40 @@
+namespace blue_blood.shields.https_upgrade_tests
+
+test "upgrades public cleartext http URLs to https and increments counter" {
+    let up = blue_blood.shields.https_upgrade.HttpsUpgrader.new()
+    let out = up.apply("http://example.com/articles/1?x=2", true)
+    assert out.upgraded
+    assert out.url == "https://example.com/articles/1?x=2"
+    assert up.total_upgrades == 1
+}
+
+test "exempts localhost, RFC 1918 LAN IPs, and .local mDNS hosts" {
+    let up = blue_blood.shields.https_upgrade.HttpsUpgrader.new()
+    let r1 = up.apply("http://localhost:8080/health", true)
+    let r2 = up.apply("http://192.168.1.42:9000/ui", true)
+    let r3 = up.apply("http://printer.local/status", true)
+    assert !r1.upgraded
+    assert !r2.upgraded
+    assert !r3.upgraded
+    assert up.total_upgrades == 0
+}
+
+test "per-host exception list and shields toggle skip upgrade cleanly" {
+    let up = blue_blood.shields.https_upgrade.HttpsUpgrader.new()
+    up.add_exception("legacy.archlinux.org:80")
+    assert up.has_exception("legacy.archlinux.org")
+
+    let skipped = up.apply("http://legacy.archlinux.org/mirror", true)
+    assert !skipped.upgraded
+    assert skipped.url == "http://legacy.archlinux.org/mirror"
+
+    up.remove_exception("legacy.archlinux.org")
+    assert !up.has_exception("legacy.archlinux.org")
+
+    let shields_off = up.apply("http://legacy.archlinux.org/mirror", false)
+    assert !shields_off.upgraded
+
+    let active_again = up.apply("http://legacy.archlinux.org/mirror", true)
+    assert active_again.upgraded
+    assert active_again.url == "https://legacy.archlinux.org/mirror"
+}

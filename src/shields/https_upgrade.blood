@@ -1,0 +1,94 @@
+namespace blue_blood.shields.https_upgrade
+
+/// Result of evaluating an outgoing URL against Blue Blood's HTTPS-First policy.
+@derive(Eq, Show)
+pub struct UpgradeOutcome {
+    pub url: str
+    pub upgraded: bool
+}
+
+/// Stateful HTTPS-First upgrader with per-host fallback exceptions (Brave `https_upgrade_exceptions` parity).
+pub struct HttpsUpgrader {
+    pub enabled: bool
+    pub exceptions: Set<str>
+    pub total_upgrades: u64
+}
+
+pub fn HttpsUpgrader.new() -> HttpsUpgrader {
+    HttpsUpgrader {
+        enabled: true
+        exceptions: Set.new<str>()
+        total_upgrades: 0
+    }
+}
+
+priv fn strip_port(host_port: str) -> str {
+    let n = host_port.len()
+    if n == 0 || host_port.byte(0) == '[' {
+        return host_port.clone()
+    }
+    let colon: Option<u64> = loop (i: u64 = 0) {
+        if i >= n {
+            break .None
+        }
+        if host_port.byte(i) == ':' {
+            break .Some(i)
+        }
+        continue(i + 1)
+    }
+    match colon {
+        .Some(idx) => host_port[0..idx].clone()
+        .None => host_port.clone()
+    }
+}
+
+/// Loopback, `.local` mDNS, and RFC 1918 private LAN hosts stay on HTTP unless explicitly requested as HTTPS.
+pub fn is_exempt_local_host(host_port: str) -> bool {
+    let host = strip_port(host_port)
+    host == "localhost"
+        || host == "127.0.0.1"
+        || host == "[::1]"
+        || host.ends_with(".local")
+        || host.starts_with("192.168.")
+        || host.starts_with("10.")
+}
+
+pub fn HttpsUpgrader.add_exception(mut u: HttpsUpgrader, host_port: str) {
+    let host = strip_port(host_port)
+    if !host.is_empty() {
+        let _ = u.exceptions.insert(move host)
+    }
+}
+
+pub fn HttpsUpgrader.remove_exception(mut u: HttpsUpgrader, host_port: str) {
+    let host = strip_port(host_port)
+    let _ = u.exceptions.remove(host)
+}
+
+pub fn HttpsUpgrader.has_exception(u: HttpsUpgrader, host_port: str) -> bool {
+    let host = strip_port(host_port)
+    u.exceptions.contains(host)
+}
+
+/// Rewrite `http://` URLs to `https://` when policy allows and record upgrade count.
+pub fn HttpsUpgrader.apply(mut u: HttpsUpgrader, url: str, shields_up: bool) -> UpgradeOutcome {
+    if !u.enabled || !shields_up || !url.starts_with("http://") || url.len() <= 7 {
+        return UpgradeOutcome {
+            url: url.clone()
+            upgraded: false
+        }
+    }
+    let host_port = blue_blood.url_util.extract_host(url)
+    if is_exempt_local_host(host_port) || u.has_exception(host_port) {
+        return UpgradeOutcome {
+            url: url.clone()
+            upgraded: false
+        }
+    }
+    let rest = url[7..url.len()].clone()
+    u.total_upgrades += 1
+    UpgradeOutcome {
+        url: "https://$rest"
+        upgraded: true
+    }
+}

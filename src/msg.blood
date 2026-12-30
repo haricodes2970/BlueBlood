@@ -34,6 +34,8 @@ pub enum Msg {
     CycleSearchEngine
     CycleNewTabContainer
     ToggleShieldsActive
+    ToggleHttpsUpgrade
+    ToggleHttpsExceptionActive
     ToggleBookmarkBar
     ToggleBookmarkActive
     ToggleTheme
