@@ -7,3 +7,4 @@
 *.o
 *.obj
 /blue_blood
+.AgentBridge/
