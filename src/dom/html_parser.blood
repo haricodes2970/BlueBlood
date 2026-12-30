@@ -464,156 +464,152 @@ priv fn stack_in_title(stack: [(u32, blue_blood.dom.tree.TagKind)]) -> bool {
 /// Stream HTML5 bytes into a flat `u32` index-arena `DomTree`, decoding entities via `pkg/html`
 /// and resolving relative links against `base_url`.
 pub fn parse_html(data: [u8], base_url: str) -> blue_blood.dom.tree.DomTree {
-    provide { std.mem.Arena } {
-        let est_nodes = if data.len() / 64 > 256 { data.len() / 64 } else { 256 }
-        let capped_est = if est_nodes > 4096 { 4096 } else { est_nodes }
-        let dom = blue_blood.dom.tree.DomTree.with_capacity(capped_est, base_url)
-        let stack: Vec<(u32, blue_blood.dom.tree.TagKind)> = Vec.with_capacity<(u32, blue_blood.dom.tree.TagKind)>(32)
-        let name_scratch = std.bytes.Bytes.with_capacity(32)
-        let val_scratch = std.bytes.Bytes.with_capacity(256)
-        let text_scratch = std.bytes.Bytes.with_capacity(512)
+    let est_nodes = if data.len() / 64 > 256 { data.len() / 64 } else { 256 }
+    let capped_est = if est_nodes > 4096 { 4096 } else { est_nodes }
+    let dom = blue_blood.dom.tree.DomTree.with_capacity(capped_est, base_url)
+    let stack: Vec<(u32, blue_blood.dom.tree.TagKind)> = Vec.with_capacity<(u32, blue_blood.dom.tree.TagKind)>(32)
+    let name_scratch = std.bytes.Bytes.with_capacity(32)
+    let val_scratch = std.bytes.Bytes.with_capacity(256)
+    let text_scratch = std.bytes.Bytes.with_capacity(512)
 
-        let n = data.len()
-        let pos: u64 = 0
+    let n = data.len()
+    let pos: u64 = 0
 
-        while pos < n {
-            if data[pos] == '<' {
-                // HTML comment <!-- ... -->
-                if pos + 3 < n && data[pos + 1] == '!' && data[pos + 2] == '-' && data[pos + 3] == '-' {
-                    pos = match find_subslice_ci(data, pos + 4, "-->") {
-                        .Some(end_c) => end_c + 3
-                        .None => n
-                    }
-                    continue
+    while pos < n {
+        if data[pos] == '<' {
+            // HTML comment <!-- ... -->
+            if pos + 3 < n && data[pos + 1] == '!' && data[pos + 2] == '-' && data[pos + 3] == '-' {
+                pos = match find_subslice_ci(data, pos + 4, "-->") {
+                    .Some(end_c) => end_c + 3
+                    .None => n
                 }
-                // DOCTYPE or processing instruction <!...> / <?...>
-                if pos + 1 < n && (data[pos + 1] == '!' || data[pos + 1] == '?') {
-                    pos = match find_byte_from(data, '>', pos + 2) {
-                        .Some(gt) => gt + 1
-                        .None => n
-                    }
-                    continue
-                }
-                // Closing tag </name>
-                if pos + 1 < n && data[pos + 1] == '/' {
-                    let t_start = pos + 2
-                    let t_end: u64 = loop (i: u64 = t_start) {
-                        if i >= n || !is_tag_name_byte(data[i]) {
-                            break i
-                        }
-                        continue(i + 1)
-                    }
-                    let tag_name = lower_slice(data[t_start..t_end], mut name_scratch)
-                    let close_kind = classify_tag(tag_name)
-                    pos = match find_byte_from(data, '>', t_end) {
-                        .Some(gt) => gt + 1
-                        .None => n
-                    }
-                    // Pop back to matching open tag on stack (graceful HTML5 recovery).
-                    let found_idx: Option<u64> = loop (k: u64 = stack.len()) {
-                        if k == 0 {
-                            break .None
-                        }
-                        let (_, open_tag) = stack[k - 1]
-                        if open_tag == close_kind {
-                            break .Some(k - 1)
-                        }
-                        continue(k - 1)
-                    }
-                    if found_idx is .Some(cut) {
-                        stack.truncate(cut)
-                    }
-                    continue
-                }
-                // Opening tag <name ...>
-                if pos + 1 < n && is_tag_name_byte(data[pos + 1]) {
-                    let t_start = pos + 1
-                    let t_end: u64 = loop (i: u64 = t_start) {
-                        if i >= n || !is_tag_name_byte(data[i]) {
-                            break i
-                        }
-                        continue(i + 1)
-                    }
-                    let tag_name = lower_slice(data[t_start..t_end], mut name_scratch)
-                    let attrs = parse_tag_attrs(data, t_end, mut name_scratch, mut val_scratch)
-                    pos = attrs.next_pos
-
-                    if is_skip_raw_tag(tag_name) {
-                        if !attrs.self_closing {
-                            pos = skip_raw_element(data, pos, tag_name)
-                        }
-                        continue
-                    }
-
-                    let tag_kind = classify_tag(tag_name)
-                    let parent_id: u32 = if stack.is_empty() {
-                        0
-                    } else {
-                        let (pid, _) = stack[stack.len() - 1]
-                        pid
-                    }
-
-                    let resolved_href = if tag_kind is .A && !attrs.href_attr.is_empty() {
-                        resolve_relative_url(base_url, attrs.href_attr)
-                    } else if tag_kind is .Img && !attrs.src_attr.is_empty() {
-                        resolve_relative_url(base_url, attrs.src_attr)
-                    } else {
-                        ""
-                    }
-
-                    let node_id = dom.add_element(
-                        parent_id,
-                        tag_kind,
-                        attrs.id_attr,
-                        attrs.class_attr,
-                        resolved_href,
-                    )
-                    if tag_kind is .Img && !attrs.alt_attr.is_empty() && node_id != blue_blood.dom.tree.NO_NODE {
-                        dom.nodes[node_id.to_u64()].text = attrs.alt_attr
-                    }
-
-                    if !attrs.self_closing
-                        && !is_void_html_tag(tag_name)
-                        && node_id != blue_blood.dom.tree.NO_NODE
-                        && stack.len() < MAX_DOM_DEPTH
-                    {
-                        stack.push((node_id, tag_kind))
-                    }
-                    continue
-                }
+                continue
             }
-
-            // Text chunk up to next '<' (consuming stray '<' if we landed on one).
-            let txt_start = pos
-            if data[pos] == '<' {
-                pos += 1
+            // DOCTYPE or processing instruction <!...> / <?...>
+            if pos + 1 < n && (data[pos + 1] == '!' || data[pos + 1] == '?') {
+                pos = match find_byte_from(data, '>', pos + 2) {
+                    .Some(gt) => gt + 1
+                    .None => n
+                }
+                continue
             }
-            while pos < n && data[pos] != '<' {
-                pos += 1
-            }
-            let decoded = decode_entities_scratch(data[txt_start..pos], .Data, mut text_scratch)
-            let preserve = stack_has_pre(stack.view_of())
-            let cleaned = collapse_ws_decoded(decoded, preserve)
-            if !cleaned.is_empty() {
-                if stack_in_title(stack.view_of()) {
-                    if dom.title.is_empty() {
-                        dom.title = cleaned.clone()
-                    } else {
-                        dom.title.push(" ")
-                        dom.title.push(cleaned)
+            // Closing tag </name>
+            if pos + 1 < n && data[pos + 1] == '/' {
+                let t_start = pos + 2
+                let t_end: u64 = loop (i: u64 = t_start) {
+                    if i >= n || !is_tag_name_byte(data[i]) {
+                        break i
                     }
+                    continue(i + 1)
+                }
+                let tag_name = lower_slice(data[t_start..t_end], mut name_scratch)
+                let close_kind = classify_tag(tag_name)
+                pos = match find_byte_from(data, '>', t_end) {
+                    .Some(gt) => gt + 1
+                    .None => n
+                }
+                let found_idx: Option<u64> = loop (k: u64 = stack.len()) {
+                    if k == 0 {
+                        break .None
+                    }
+                    let (_, open_tag) = stack[k - 1]
+                    if open_tag == close_kind {
+                        break .Some(k - 1)
+                    }
+                    continue(k - 1)
+                }
+                if found_idx is .Some(cut) {
+                    stack.truncate(cut)
+                }
+                continue
+            }
+            // Opening tag <name ...>
+            if pos + 1 < n && is_tag_name_byte(data[pos + 1]) {
+                let t_start = pos + 1
+                let t_end: u64 = loop (i: u64 = t_start) {
+                    if i >= n || !is_tag_name_byte(data[i]) {
+                        break i
+                    }
+                    continue(i + 1)
+                }
+                let tag_name = lower_slice(data[t_start..t_end], mut name_scratch)
+                let attrs = parse_tag_attrs(data, t_end, mut name_scratch, mut val_scratch)
+                pos = attrs.next_pos
+
+                if is_skip_raw_tag(tag_name) {
+                    if !attrs.self_closing {
+                        pos = skip_raw_element(data, pos, tag_name)
+                    }
+                    continue
+                }
+
+                let tag_kind = classify_tag(tag_name)
+                let parent_id: u32 = if stack.is_empty() {
+                    0
                 } else {
-                    let parent_id: u32 = if stack.is_empty() {
-                        0
-                    } else {
-                        let (pid, _) = stack[stack.len() - 1]
-                        pid
-                    }
-                    let _ = dom.add_text(parent_id, cleaned)
+                    let (pid, _) = stack[stack.len() - 1]
+                    pid
                 }
+
+                let resolved_href = if tag_kind is .A && !attrs.href_attr.is_empty() {
+                    resolve_relative_url(base_url, attrs.href_attr)
+                } else if tag_kind is .Img && !attrs.src_attr.is_empty() {
+                    resolve_relative_url(base_url, attrs.src_attr)
+                } else {
+                    ""
+                }
+
+                let node_id = dom.add_element(
+                    parent_id,
+                    tag_kind,
+                    attrs.id_attr,
+                    attrs.class_attr,
+                    resolved_href,
+                )
+                if tag_kind is .Img && !attrs.alt_attr.is_empty() && node_id != blue_blood.dom.tree.NO_NODE {
+                    dom.nodes[node_id.to_u64()].text = attrs.alt_attr
+                }
+
+                if !attrs.self_closing
+                    && !is_void_html_tag(tag_name)
+                    && node_id != blue_blood.dom.tree.NO_NODE
+                    && stack.len() < MAX_DOM_DEPTH
+                {
+                    stack.push((node_id, tag_kind))
+                }
+                continue
             }
         }
 
-        dom
+        let txt_start = pos
+        if data[pos] == '<' {
+            pos += 1
+        }
+        while pos < n && data[pos] != '<' {
+            pos += 1
+        }
+        let decoded = decode_entities_scratch(data[txt_start..pos], .Data, mut text_scratch)
+        let preserve = stack_has_pre(stack.view_of())
+        let cleaned = collapse_ws_decoded(decoded, preserve)
+        if !cleaned.is_empty() {
+            if stack_in_title(stack.view_of()) {
+                if dom.title.is_empty() {
+                    dom.title = cleaned.clone()
+                } else {
+                    dom.title.push(" ")
+                    dom.title.push(cleaned)
+                }
+            } else {
+                let parent_id: u32 = if stack.is_empty() {
+                    0
+                } else {
+                    let (pid, _) = stack[stack.len() - 1]
+                    pid
+                }
+                let _ = dom.add_text(parent_id, cleaned)
+            }
+        }
     }
+
+    dom
 }

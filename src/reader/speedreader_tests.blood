@@ -1,0 +1,55 @@
+namespace blue_blood.reader.speedreader_tests
+
+test "Speedreader strips nav/aside/footer boilerplate and scores article reading time" {
+    let html_doc: [u8] = """
+<!doctype html>
+<html>
+  <head><title>Zero-GC Browser Engineering</title></head>
+  <body>
+    <header><nav><a href="/home">Home</a><a href="/pricing">Pricing</a></nav></header>
+    <aside class="sidebar-promo"><p>Subscribe to our newsletter right now!</p></aside>
+    <article>
+      <h1>Why Zero-GC Wins on Linux</h1>
+      <p>Modern Chromium browsers burn 700 to 800 megabytes per tab because V8 and Blink hold huge garbage collection headroom across isolated processes.</p>
+      <p>Blue Blood replaces pointer graphs with a flat index arena in Blood so sleeping a background tab drops memory instantly. Read the <a href="./memory.html">memory blueprint</a>.</p>
+      <pre><code>provide { std.mem.Arena } { parse() }</code></pre>
+    </article>
+    <footer><p>Copyright 2026 Boilerplate Corp</p></footer>
+  </body>
+</html>
+"""
+    let dom = blue_blood.dom.html_parser.parse_html(html_doc, "https://blueblood.dev/posts/gc.html")
+
+    let standard = blue_blood.reader.speedreader.extract_document(dom, false)
+    let reader = blue_blood.reader.speedreader.extract_document(dom, true)
+
+    assert reader.reader_eligible
+    assert reader.word_count >= 35
+    assert reader.reading_minutes == 1
+    assert standard.blocks.len() > reader.blocks.len()
+
+    let saw_nav_or_footer: bool = false
+    let saw_heading: bool = false
+    let saw_code: bool = false
+    let saw_link: bool = false
+
+    for blk in reader.blocks {
+        if blk.text.contains("Pricing") || blk.text.contains("newsletter") || blk.text.contains("Copyright") {
+            saw_nav_or_footer = true
+        }
+        if (blk.kind is .Heading { level: 1 }) && blk.text == "Why Zero-GC Wins on Linux" {
+            saw_heading = true
+        }
+        if blk.kind is .CodeBlock && blk.text.contains("std.mem.Arena") {
+            saw_code = true
+        }
+        if blk.kind is .Link && blk.href == "https://blueblood.dev/posts/memory.html" {
+            saw_link = true
+        }
+    }
+
+    assert !saw_nav_or_footer
+    assert saw_heading
+    assert saw_code
+    assert saw_link
+}

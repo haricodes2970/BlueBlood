@@ -44,6 +44,7 @@ pub struct Tab {
     pub pinned: bool
     pub muted: bool
     pub loading: bool
+    pub reader_mode: bool
     pub shields_up: bool
     pub shields_blocked: u64
     pub reload_count: u64
@@ -51,6 +52,7 @@ pub struct Tab {
     pub nav_index: u64
     pub page_buffer: str
     pub dom: blue_blood.dom.tree.DomTree
+    pub doc_view: blue_blood.reader.speedreader.ExtractedDocument
 }
 
 /// Snapshot kept in the bounded closed-tab stack for `Ctrl+Shift+T` restore.
@@ -155,6 +157,7 @@ priv fn make_tab(id: u64, move resolved: blue_blood.url_util.ResolvedInput, cont
         build_initial_buffer(resolved)
     }
     let init_dom = build_initial_dom(resolved, status)
+    let init_doc = blue_blood.reader.speedreader.extract_document(init_dom, false)
     Tab {
         id
         title: resolved.display_title
@@ -165,6 +168,7 @@ priv fn make_tab(id: u64, move resolved: blue_blood.url_util.ResolvedInput, cont
         pinned: false
         muted: false
         loading: false
+        reader_mode: false
         shields_up: true
         shields_blocked: blocked_init
         reload_count: 0
@@ -172,6 +176,7 @@ priv fn make_tab(id: u64, move resolved: blue_blood.url_util.ResolvedInput, cont
         nav_index: 0
         page_buffer: buf
         dom: move init_dom
+        doc_view: move init_doc
     }
 }
 
@@ -366,6 +371,8 @@ pub fn TabManager.reopen_closed(mut mgr: TabManager) -> bool {
         display_title: last.title.clone()
         sanitized_count: 0
     }
+    let restored_dom = build_initial_dom(snap, .Active)
+    let restored_doc = blue_blood.reader.speedreader.extract_document(restored_dom, false)
     let restored = Tab {
         id
         title: last.title
@@ -376,13 +383,15 @@ pub fn TabManager.reopen_closed(mut mgr: TabManager) -> bool {
         pinned: false
         muted: false
         loading: false
+        reader_mode: false
         shields_up: last.shields_up
         shields_blocked: 0
         reload_count: 0
         nav_stack: last.nav_stack
         nav_index: last.nav_index
         page_buffer: build_initial_buffer(snap)
-        dom: build_initial_dom(snap, .Active)
+        dom: move restored_dom
+        doc_view: move restored_doc
     }
     mgr.tabs.push(move restored)
     mgr.active_index = mgr.tabs.len() - 1
@@ -427,6 +436,7 @@ pub fn TabManager.navigate_active(mut mgr: TabManager, move resolved: blue_blood
     }
     let buf = build_initial_buffer(resolved)
     let next_dom = build_initial_dom(resolved, .Active)
+    let next_doc = blue_blood.reader.speedreader.extract_document(next_dom, mgr.tabs[idx].reader_mode)
     if mgr.tabs[idx].shields_up {
         mgr.tabs[idx].shields_blocked += resolved.sanitized_count
     }
@@ -436,6 +446,7 @@ pub fn TabManager.navigate_active(mut mgr: TabManager, move resolved: blue_blood
     mgr.tabs[idx].status = .Active
     mgr.tabs[idx].page_buffer = buf
     mgr.tabs[idx].dom = move next_dom
+    mgr.tabs[idx].doc_view = move next_doc
 }
 
 pub fn TabManager.can_go_back(mgr: TabManager) -> bool {
@@ -547,6 +558,7 @@ pub fn TabManager.discard_tab(mut mgr: TabManager, index: u64) -> bool {
     }
     mgr.tabs[index].page_buffer = ""
     mgr.tabs[index].dom.clear()
+    mgr.tabs[index].doc_view = blue_blood.reader.speedreader.ExtractedDocument.empty()
     mgr.tabs[index].status = .Discarded
     true
 }
@@ -558,6 +570,7 @@ pub fn TabManager.discard_all_background(mut mgr: TabManager) -> u64 {
         if i != mgr.active_index && !(mgr.tabs[i].status is .Discarded) {
             mgr.tabs[i].page_buffer = ""
             mgr.tabs[i].dom.clear()
+            mgr.tabs[i].doc_view = blue_blood.reader.speedreader.ExtractedDocument.empty()
             mgr.tabs[i].status = .Discarded
             slept += 1
         }

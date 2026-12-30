@@ -178,12 +178,15 @@ priv fn apply_fetch_success(
             } else if title_hint is .Some(extracted_title) {
                 s.tabs.tabs[i].title = extracted_title.clone()
             }
+            let extracted = blue_blood.reader.speedreader.extract_document(parsed_dom, s.tabs.tabs[i].reader_mode)
             s.tabs.tabs[i].dom = move parsed_dom
+            s.tabs.tabs[i].doc_view = move extracted
         } else {
             if title_hint is .Some(extracted_title) {
                 s.tabs.tabs[i].title = extracted_title.clone()
             }
             s.tabs.tabs[i].dom.clear()
+            s.tabs.tabs[i].doc_view = blue_blood.reader.speedreader.ExtractedDocument.empty()
         }
         s.tabs.tabs[i].page_buffer = "[HTTP $status | ${kind.label()} | Encoding: $encoding_used | $raw_len B]\n$preview_text"
     }

@@ -1,0 +1,406 @@
+namespace blue_blood.reader.speedreader
+
+/// Maximum rendered blocks emitted per page to keep native GUI layout frames fast (<16ms).
+pub const MAX_RENDER_BLOCKS: u64 = 240
+const MAX_BLOCK_CHARS: u64 = 1200
+
+/// Semantic visual block extracted from a flat `DomTree` for native `pkg/ui` rendering.
+@derive(Copy, Eq, Show)
+pub enum BlockKind {
+    Heading { level: u8 }
+    Paragraph
+    Link
+    ListItem
+    CodeBlock
+    Quote
+    ImageAlt
+    Divider
+}
+
+/// One compact visual block ready for Phase 3 native rendering and `Ctrl+F` search.
+@derive(Eq, Show)
+pub struct RenderBlock {
+    pub kind: BlockKind
+    pub text: str
+    pub href: str
+}
+
+/// Result of projecting a `DomTree` in either Standard Document mode or Brave Speedreader mode.
+pub struct ExtractedDocument {
+    pub blocks: Vec<RenderBlock>
+    pub word_count: u64
+    pub reading_minutes: u64
+    pub stripped_boilerplate: u64
+    pub reader_eligible: bool
+}
+
+pub fn ExtractedDocument.empty() -> ExtractedDocument {
+    ExtractedDocument {
+        blocks: []
+        word_count: 0
+        reading_minutes: 0
+        stripped_boilerplate: 0
+        reader_eligible: false
+    }
+}
+
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+}
+
+priv fn contains_ci(hay: str, needle_lower: str) -> bool {
+    let h: [u8] = hay
+    let n = h.len()
+    let m = needle_lower.len()
+    if m == 0 || m > n {
+        return false
+    }
+    let last = n - m
+    loop (i: u64 = 0) {
+        if i > last {
+            break false
+        }
+        let ok: bool = loop (j: u64 = 0) {
+            if j >= m {
+                break true
+            }
+            if ascii_lower(h[i + j]) != needle_lower.byte(j) {
+                break false
+            }
+            continue(j + 1)
+        }
+        if ok {
+            break true
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn is_boilerplate_attr(attr: str) -> bool {
+    if attr.is_empty() {
+        return false
+    }
+    contains_ci(attr, "nav")
+        || contains_ci(attr, "footer")
+        || contains_ci(attr, "sidebar")
+        || contains_ci(attr, "cookie")
+        || contains_ci(attr, "banner")
+        || contains_ci(attr, "promo")
+        || contains_ci(attr, "advert")
+        || contains_ci(attr, "share")
+        || contains_ci(attr, "menu")
+        || contains_ci(attr, "sr-only")
+}
+
+priv fn is_boilerplate_node(node: blue_blood.dom.tree.DomNode) -> bool {
+    if node.kind is .Element { tag } {
+        if tag is .Nav | .Footer | .Aside | .Header {
+            return true
+        }
+    }
+    is_boilerplate_attr(node.id_attr) || is_boilerplate_attr(node.class_attr)
+}
+
+priv fn count_words(s: str) -> u64 {
+    let b: [u8] = s
+    let words: u64 = 0
+    let in_word: bool = false
+    for i in 0..b.len() {
+        let ch = b[i]
+        let ws = ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'
+        if ws {
+            in_word = false
+        } else if !in_word {
+            words += 1
+            in_word = true
+        }
+    }
+    words
+}
+
+priv fn truncate_safe_utf8(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes {
+        return s.clone()
+    }
+    let cut = s.floor_char_boundary(max_bytes)
+    let prefix = s[0..cut].clone()
+    "$prefix..."
+}
+
+/// Collect concatenated text inside `root_id` iteratively (zero recursion risk).
+priv fn collect_subtree_text(dom: blue_blood.dom.tree.DomTree, root_id: u32, max_chars: u64) -> str {
+    let stack: Vec<u32> = [root_id]
+    let out = std.bytes.Bytes.with_capacity(128)
+    while !stack.is_empty() && out.len() < max_chars {
+        let top = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        let ix = top.to_u64()
+        if ix >= dom.nodes.len() {
+            continue
+        }
+        let node = dom.nodes[ix]
+        if node.kind is .Text {
+            if !node.text.is_empty() {
+                if !out.is_empty() {
+                    out.push_byte(' ')
+                }
+                out.push_str(node.text)
+            }
+        } else {
+            // Push children in reverse sibling order so left-most child pops first.
+            let kids: Vec<u32> = []
+            let cur = node.first_child
+            while cur != blue_blood.dom.tree.NO_NODE && cur.to_u64() < dom.nodes.len() {
+                kids.push(cur)
+                cur = dom.nodes[cur.to_u64()].next_sibling
+            }
+            let k = kids.len()
+            loop (j: u64 = k) {
+                if j == 0 {
+                    break
+                }
+                stack.push(kids[j - 1])
+                continue(j - 1)
+            }
+        }
+    }
+    let raw = (out.to_str() ?? "").trim()
+    truncate_safe_utf8(raw, max_chars)
+}
+
+/// Score a subtree's prose character density (paragraphs & headings minus nav boilerplate).
+priv fn score_prose_subtree(dom: blue_blood.dom.tree.DomTree, root_id: u32) -> u64 {
+    let stack: Vec<u32> = [root_id]
+    let score: u64 = 0
+    let visited: u64 = 0
+    while !stack.is_empty() && visited < 2048 {
+        let top = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        visited += 1
+        let ix = top.to_u64()
+        if ix >= dom.nodes.len() {
+            continue
+        }
+        let node = dom.nodes[ix]
+        if is_boilerplate_node(node) {
+            continue
+        }
+        if node.kind is .Text {
+            score += node.text.len()
+        } else {
+            let cur = node.first_child
+            while cur != blue_blood.dom.tree.NO_NODE && cur.to_u64() < dom.nodes.len() {
+                stack.push(cur)
+                cur = dom.nodes[cur.to_u64()].next_sibling
+            }
+        }
+    }
+    score
+}
+
+/// Pick the best content root node: `<article>` / `<main>` in Speedreader mode, else `<body>` / `0`.
+priv fn pick_content_root(dom: blue_blood.dom.tree.DomTree, reader_mode: bool) -> u32 {
+    if dom.nodes.is_empty() {
+        return blue_blood.dom.tree.NO_NODE
+    }
+    let body_id: u32 = 0
+    let best_article: u32 = blue_blood.dom.tree.NO_NODE
+    let best_score: u64 = 0
+
+    for i in 0..dom.nodes.len() {
+        if dom.nodes[i].kind is .Element { tag } {
+            if tag is .Body && body_id == 0 {
+                body_id = i.to_u32()
+            }
+            if reader_mode && (tag is .Article | .Main) {
+                let sc = score_prose_subtree(dom, i.to_u32())
+                if sc > best_score {
+                    best_score = sc
+                    best_article = i.to_u32()
+                }
+            }
+        }
+    }
+
+    if reader_mode && best_article != blue_blood.dom.tree.NO_NODE && best_score >= 40 {
+        best_article
+    } else {
+        body_id
+    }
+}
+
+priv fn heading_level(tag: blue_blood.dom.tree.TagKind) -> Option<u8> {
+    match tag {
+        .H1 => .Some(1)
+        .H2 => .Some(2)
+        .H3 => .Some(3)
+        .H4 => .Some(4)
+        .H5 => .Some(5)
+        .H6 => .Some(6)
+        _ => .None
+    }
+}
+
+/// Emit standalone clickable `.Link` blocks for any `<a href>` descendants inside a paragraph/item.
+priv fn emit_inline_links(
+    dom: blue_blood.dom.tree.DomTree,
+    root_id: u32,
+    mut blocks: Vec<RenderBlock>,
+) {
+    let stack: Vec<u32> = [root_id]
+    while !stack.is_empty() && blocks.len() < MAX_RENDER_BLOCKS {
+        let top = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        let ix = top.to_u64()
+        if ix >= dom.nodes.len() {
+            continue
+        }
+        let node = dom.nodes[ix]
+        if (node.kind is .Element { tag: .A }) && !node.href.is_empty() {
+            let label = collect_subtree_text(dom, top, 140)
+            let show_label = if label.is_empty() { node.href.clone() } else { label }
+            blocks.push(RenderBlock {
+                kind: .Link
+                text: show_label
+                href: node.href.clone()
+            })
+            continue
+        }
+        let kids: Vec<u32> = []
+        let cur = node.first_child
+        while cur != blue_blood.dom.tree.NO_NODE && cur.to_u64() < dom.nodes.len() {
+            kids.push(cur)
+            cur = dom.nodes[cur.to_u64()].next_sibling
+        }
+        loop (j: u64 = kids.len()) {
+            if j == 0 {
+                break
+            }
+            stack.push(kids[j - 1])
+            continue(j - 1)
+        }
+    }
+}
+
+/// Project a parsed flat `DomTree` into compact `RenderBlock`s (Standard or Brave Speedreader mode).
+pub fn extract_document(dom: blue_blood.dom.tree.DomTree, reader_mode: bool) -> ExtractedDocument {
+    let root = pick_content_root(dom, reader_mode)
+    if root == blue_blood.dom.tree.NO_NODE {
+        return ExtractedDocument.empty()
+    }
+
+    let blocks: Vec<RenderBlock> = Vec.with_capacity<RenderBlock>(32)
+    let stripped: u64 = 0
+    let stack: Vec<u32> = [root]
+
+    while !stack.is_empty() && blocks.len() < MAX_RENDER_BLOCKS {
+        let cur_id = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        let ix = cur_id.to_u64()
+        if ix >= dom.nodes.len() {
+            continue
+        }
+        let node = dom.nodes[ix]
+
+        if node.kind is .Element { tag } {
+            if tag is .Head | .Title {
+                continue
+            }
+            if reader_mode && cur_id != root && is_boilerplate_node(node) {
+                stripped += 1
+                continue
+            }
+            if heading_level(tag) is .Some(lvl) {
+                let txt = collect_subtree_text(dom, cur_id, 240)
+                if !txt.is_empty() {
+                    blocks.push(RenderBlock { kind: .Heading { level: lvl }, text: txt, href: "" })
+                }
+                continue
+            }
+            if tag is .P {
+                let txt = collect_subtree_text(dom, cur_id, MAX_BLOCK_CHARS)
+                if !txt.is_empty() {
+                    blocks.push(RenderBlock { kind: .Paragraph, text: txt, href: "" })
+                    emit_inline_links(dom, cur_id, mut blocks)
+                }
+                continue
+            }
+            if tag is .Li {
+                let txt = collect_subtree_text(dom, cur_id, MAX_BLOCK_CHARS)
+                if !txt.is_empty() {
+                    blocks.push(RenderBlock { kind: .ListItem, text: txt, href: "" })
+                    emit_inline_links(dom, cur_id, mut blocks)
+                }
+                continue
+            }
+            if tag is .Pre {
+                let txt = collect_subtree_text(dom, cur_id, MAX_BLOCK_CHARS)
+                if !txt.is_empty() {
+                    blocks.push(RenderBlock { kind: .CodeBlock, text: txt, href: "" })
+                }
+                continue
+            }
+            if tag is .Blockquote {
+                let txt = collect_subtree_text(dom, cur_id, MAX_BLOCK_CHARS)
+                if !txt.is_empty() {
+                    blocks.push(RenderBlock { kind: .Quote, text: txt, href: "" })
+                }
+                continue
+            }
+            if tag is .A && !node.href.is_empty() {
+                let txt = collect_subtree_text(dom, cur_id, 160)
+                let label = if txt.is_empty() { node.href.clone() } else { txt }
+                blocks.push(RenderBlock { kind: .Link, text: label, href: node.href.clone() })
+                continue
+            }
+            if tag is .Img && !node.text.is_empty() {
+                blocks.push(RenderBlock { kind: .ImageAlt, text: node.text.clone(), href: node.href.clone() })
+                continue
+            }
+            if tag is .Hr {
+                blocks.push(RenderBlock { kind: .Divider, text: "", href: "" })
+                continue
+            }
+        } else if node.kind is .Text {
+            let trimmed = node.text.trim()
+            if !trimmed.is_empty() && (!reader_mode || trimmed.len() >= 20) {
+                blocks.push(RenderBlock {
+                    kind: .Paragraph
+                    text: truncate_safe_utf8(trimmed, MAX_BLOCK_CHARS)
+                    href: ""
+                })
+            }
+            continue
+        }
+
+        // Recurse iteratively into children left-to-right.
+        let kids: Vec<u32> = []
+        let child = node.first_child
+        while child != blue_blood.dom.tree.NO_NODE && child.to_u64() < dom.nodes.len() {
+            kids.push(child)
+            child = dom.nodes[child.to_u64()].next_sibling
+        }
+        loop (j: u64 = kids.len()) {
+            if j == 0 {
+                break
+            }
+            stack.push(kids[j - 1])
+            continue(j - 1)
+        }
+    }
+
+    let words: u64 = 0
+    for blk in blocks {
+        if !(blk.kind is .Link | .Divider) {
+            words += count_words(blk.text)
+        }
+    }
+    let mins: u64 = if words == 0 { 0 } else { (words + 199) / 200 }
+    ExtractedDocument {
+        blocks
+        word_count: words
+        reading_minutes: mins
+        stripped_boilerplate: stripped
+        reader_eligible: words >= 25
+    }
+}
