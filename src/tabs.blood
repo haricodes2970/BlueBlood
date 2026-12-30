@@ -52,6 +52,7 @@ pub struct Tab {
     pub shields_up: bool
     pub shields_blocked: u64
     pub reload_count: u64
+    pub last_active_ns: u64
     pub nav_stack: Vec<NavEntry>
     pub nav_index: u64
     pub page_buffer: str
@@ -174,6 +175,7 @@ priv fn make_tab(id: u64, move resolved: blue_blood.url_util.ResolvedInput, cont
         shields_up: true
         shields_blocked: blocked_init
         reload_count: 0
+        last_active_ns: 0
         nav_stack: [entry]
         nav_index: 0
         page_buffer: buf
@@ -399,6 +401,7 @@ pub fn TabManager.reopen_closed(mut mgr: TabManager) -> bool {
         shields_up: last.shields_up
         shields_blocked: 0
         reload_count: 0
+        last_active_ns: 0
         nav_stack: last.nav_stack
         nav_index: last.nav_index
         page_buffer: build_initial_buffer(snap)
@@ -562,6 +565,13 @@ pub fn TabManager.toggle_shields_active(mut mgr: TabManager) {
 
 pub fn TabManager.toggle_strip_layout(mut mgr: TabManager) {
     mgr.layout = mgr.layout.toggle()
+}
+
+/// Stamp monotonic timestamp on the currently active tab for idle-discarder tracking.
+pub fn TabManager.touch_active(mut mgr: TabManager, now_ns: u64) {
+    if mgr.active_index < mgr.tabs.len() {
+        mgr.tabs[mgr.active_index].last_active_ns = now_ns
+    }
 }
 
 /// Discard a background tab's page buffer to reclaim memory while keeping URL & history intact.

@@ -3,6 +3,7 @@ namespace blue_blood.shell
 /// Root state for one Blue Blood browser window.
 pub struct BrowserState {
     pub tabs: blue_blood.tabs.TabManager
+    pub discarder: blue_blood.discarder.IdleDiscarder
     pub https_upgrader: blue_blood.shields.https_upgrade.HttpsUpgrader
     pub blocker: blue_blood.shields.blocker.ShieldsBlocker
     pub http_cache: blue_blood.net.cache.HttpResponseCache
@@ -34,6 +35,7 @@ pub fn BrowserState.new() -> BrowserState {
     let active_url = tabs.active_url()
     BrowserState {
         tabs
+        discarder: blue_blood.discarder.IdleDiscarder.new()
         https_upgrader: blue_blood.shields.https_upgrade.HttpsUpgrader.new()
         blocker: blue_blood.shields.blocker.ShieldsBlocker.with_defaults()
         http_cache: blue_blood.net.cache.HttpResponseCache.new()
@@ -165,7 +167,7 @@ priv fn apply_fetch_success(
     encoding_used: str,
     title_hint: Option<str>,
     raw_bytes: Vec<u8>,
-) {
+) needs { std.sys.Clock } {
     let kind = blue_blood.net.cache.sniff_content_kind(
         if content_type.is_empty() { .None } else { .Some(content_type.clone()) },
         raw_bytes.view_of(),
@@ -282,7 +284,8 @@ priv fn apply_fetch_failure(mut s: BrowserState, tab_id: u64, url: str, reason: 
     s.status_note = "Fetch failed: $reason"
 }
 
-priv fn sync_omnibox_from_active(mut s: BrowserState) {
+priv fn sync_omnibox_from_active(mut s: BrowserState) needs { std.sys.Clock } {
+    s.tabs.touch_active(std.sys.Clock.now())
     s.omnibox_text = s.tabs.active_url()
     if s.find.open && s.tabs.active_index < s.tabs.tabs.len() {
         s.find.refresh(s.tabs.tabs[s.tabs.active_index].doc_view.blocks.view_of())
@@ -311,9 +314,9 @@ priv fn toggle_active_bookmark(mut s: BrowserState) {
     }
 }
 
-/// Pure state reducer wrapper using `NetBus.Noop` for offline/headless unit tests.
+/// Pure state reducer wrapper using `NetBus.Noop` + `Clock.Fixed` for offline/headless unit tests.
 pub fn on(mut s: BrowserState, move msg: blue_blood.msg.Msg, mut cmds: ui.Cmds<blue_blood.msg.Msg>) {
-    provide { blue_blood.net.client.NetBus.Noop } {
+    provide { blue_blood.net.client.NetBus.Noop, std.sys.Clock.Fixed } {
         on_with_net(mut s, move msg, mut cmds)
     }
 }
@@ -323,7 +326,7 @@ pub fn on_with_net(
     mut s: BrowserState,
     move msg: blue_blood.msg.Msg,
     mut cmds: ui.Cmds<blue_blood.msg.Msg>,
-) needs { blue_blood.net.client.NetBus } {
+) needs { blue_blood.net.client.NetBus, std.sys.Clock } {
     match move msg {
         .NewTab => {
             let fresh = blue_blood.url_util.resolve_omnibox("blood://newtab", s.search_engine)
@@ -407,6 +410,19 @@ pub fn on_with_net(
         .DiscardAllBackground => {
             let count = s.tabs.discard_all_background()
             s.status_note = "Slept $count background tab(s)"
+        }
+        .CycleIdleSleepPreset => {
+            s.discarder.preset = s.discarder.preset.next()
+            s.status_note = "Auto-Sleep Policy: ${s.discarder.preset.label()}"
+        }
+        .TickIdleDiscarder => {
+            let rep = s.discarder.sweep_now(mut s.tabs)
+            if rep.slept_count > 0 {
+                s.status_note = "Auto-slept ${rep.slept_count} idle tab(s), freed ${rep.reclaimed_bytes} B"
+            }
+            if !(s.discarder.preset is .Off) {
+                cmds.after(std.time.millis(15_000), .TickIdleDiscarder)
+            }
         }
         .PurgeHttpCache => {
             s.http_cache.clear()
@@ -1018,6 +1034,7 @@ pub fn draw(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
             v.scroll("viewport_scroll", ui.Box { style: content_pad, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
                 blue_blood.webui.draw_viewport(
                     s.tabs,
+                    s.discarder,
                     s.https_upgrader,
                     s.blocker,
                     s.http_cache,

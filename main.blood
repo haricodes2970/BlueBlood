@@ -57,7 +57,7 @@ priv fn run_cli_fetch(raw_target: str, reader_mode: bool) -> u8 needs { std.sys.
 }
 
 priv fn launch_gui_with_worker(move initial_state: blue_blood.shell.BrowserState) -> u8
-    needs { ui.WindowHost, std.tasks.Tasks, http.Client }
+    needs { ui.WindowHost, std.tasks.Tasks, http.Client, std.sys.Clock }
 {
     scope {
         let jobs = std.sync.Channel.new<blue_blood.net.client.FetchJob>(32)

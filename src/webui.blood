@@ -102,6 +102,7 @@ priv fn draw_newtab(
 
 priv fn draw_memory_page(
     tabs: blue_blood.tabs.TabManager,
+    discarder: blue_blood.discarder.IdleDiscarder,
     http_cache: blue_blood.net.cache.HttpResponseCache,
     media_cache: blue_blood.paint.media_cache.MediaCache,
     blocker: blue_blood.shields.blocker.ShieldsBlocker,
@@ -139,6 +140,23 @@ priv fn draw_memory_page(
                     theme,
                     .DiscardAllBackground,
                 )
+                ui.kit.button(
+                    mut v,
+                    "idle_preset_btn",
+                    "Auto-Sleep: ${discarder.preset.label()}",
+                    ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
+                    theme,
+                    .CycleIdleSleepPreset,
+                )
+                ui.kit.button(
+                    mut v,
+                    "idle_sweep_btn",
+                    "Sweep Idle Now",
+                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+                    theme,
+                    .TickIdleDiscarder,
+                )
+                ui.kit.badge(mut v, "m_reclaimed", "Auto-Freed: ${discarder.total_bytes_reclaimed} B (${discarder.total_auto_slept} tabs)", .Ok, theme)
                 ui.kit.button(
                     mut v,
                     "purge_cache_btn",
@@ -690,6 +708,7 @@ priv fn draw_external_viewport(
 /// Render the active tab's content pane (either zero-JS `blood://` native page or external target card).
 pub fn draw_viewport(
     tabs: blue_blood.tabs.TabManager,
+    discarder: blue_blood.discarder.IdleDiscarder,
     https_up: blue_blood.shields.https_upgrade.HttpsUpgrader,
     blocker: blue_blood.shields.blocker.ShieldsBlocker,
     http_cache: blue_blood.net.cache.HttpResponseCache,
@@ -708,7 +727,7 @@ pub fn draw_viewport(
         .Internal { route } => {
             match route {
                 .NewTab => draw_newtab(tabs, engine, theme, mut v)
-                .Memory => draw_memory_page(tabs, http_cache, media_cache, blocker, theme, mut v)
+                .Memory => draw_memory_page(tabs, discarder, http_cache, media_cache, blocker, theme, mut v)
                 .Shields => draw_shields_page(tabs.tabs[idx], https_up, blocker, theme, mut v)
                 .History => draw_history_page(tabs.tabs[idx], tabs.closed_tabs.len(), theme, mut v)
                 .Bookmarks => draw_bookmarks_page(bookmarks, theme, mut v)

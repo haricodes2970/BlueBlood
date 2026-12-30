@@ -58,7 +58,7 @@ test "deterministic http.Client.Stub + multi-threaded NetBus.Channels end-to-end
                 blue_blood.net.client.worker_loop(jobs, results)
             }
 
-            provide { blue_blood.net.client.NetBus.Channels(jobs, results) } {
+            provide { blue_blood.net.client.NetBus.Channels(jobs, results), std.sys.Clock.Fixed } {
                 let s = blue_blood.shell.BrowserState.new()
                 let cmds = ui.Cmds.new<blue_blood.msg.Msg>()
                 blue_blood.shell.on_with_net(

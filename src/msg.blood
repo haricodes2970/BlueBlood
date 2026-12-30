@@ -24,6 +24,8 @@ pub enum Msg {
     ToggleStripLayout
     DiscardTab { index: u64 }
     DiscardAllBackground
+    CycleIdleSleepPreset
+    TickIdleDiscarder
     PurgeHttpCache
     PurgeMediaCache
     PollNetwork

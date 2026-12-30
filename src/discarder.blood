@@ -1,0 +1,116 @@
+namespace blue_blood.discarder
+
+const NS_PER_SEC: u64 = 1_000_000_000
+
+/// User-selectable automatic background tab sleep policy.
+@derive(Copy, Eq, Show)
+pub enum IdlePreset {
+    Off
+    OneMin
+    FiveMin
+    FifteenMin
+}
+
+pub fn IdlePreset.timeout_ns(p: IdlePreset) -> u64 {
+    match p {
+        .Off => 0
+        .OneMin => 60 * NS_PER_SEC
+        .FiveMin => 300 * NS_PER_SEC
+        .FifteenMin => 900 * NS_PER_SEC
+    }
+}
+
+pub fn IdlePreset.label(p: IdlePreset) -> str {
+    match p {
+        .Off => "Off"
+        .OneMin => "1 min"
+        .FiveMin => "5 min"
+        .FifteenMin => "15 min"
+    }
+}
+
+pub fn IdlePreset.next(p: IdlePreset) -> IdlePreset {
+    match p {
+        .Off => .OneMin
+        .OneMin => .FiveMin
+        .FiveMin => .FifteenMin
+        .FifteenMin => .Off
+    }
+}
+
+/// Result of a single automatic idle-tab sweep pass.
+@derive(Copy, Eq, Show)
+pub struct SweepReport {
+    pub slept_count: u64
+    pub reclaimed_bytes: u64
+}
+
+/// Automatic background tab discarder preventing multi-tab RAM creep.
+pub struct IdleDiscarder {
+    pub preset: IdlePreset
+    pub sleep_pinned: bool
+    pub total_auto_slept: u64
+    pub total_bytes_reclaimed: u64
+}
+
+pub fn IdleDiscarder.new() -> IdleDiscarder {
+    IdleDiscarder {
+        preset: .FiveMin
+        sleep_pinned: false
+        total_auto_slept: 0
+        total_bytes_reclaimed: 0
+    }
+}
+
+/// Sweep all tabs whose monotonic idle duration exceeds the active preset threshold.
+pub fn IdleDiscarder.sweep_at(
+    mut d: IdleDiscarder,
+    mut mgr: blue_blood.tabs.TabManager,
+    now_ns: u64,
+) -> SweepReport {
+    let threshold = d.preset.timeout_ns()
+    if threshold == 0 {
+        return SweepReport { slept_count: 0, reclaimed_bytes: 0 }
+    }
+    let slept: u64 = 0
+    let reclaimed: u64 = 0
+    for i in 0..mgr.tabs.len() {
+        if i == mgr.active_index {
+            continue
+        }
+        if mgr.tabs[i].status is .Discarded {
+            continue
+        }
+        if mgr.tabs[i].kind is .Internal { .. } {
+            continue
+        }
+        if mgr.tabs[i].pinned && !d.sleep_pinned {
+            continue
+        }
+        let last = mgr.tabs[i].last_active_ns
+        if now_ns > last && (now_ns - last) >= threshold {
+            let before = mgr.tabs[i].estimated_bytes()
+            if mgr.discard_tab(i) {
+                let after = mgr.tabs[i].estimated_bytes()
+                slept += 1
+                if before > after {
+                    reclaimed += before - after
+                }
+            }
+        }
+    }
+    d.total_auto_slept += slept
+    d.total_bytes_reclaimed += reclaimed
+    SweepReport {
+        slept_count: slept
+        reclaimed_bytes: reclaimed
+    }
+}
+
+/// Read monotonic `std.sys.Clock.now()` and discard all expired background tabs.
+pub fn IdleDiscarder.sweep_now(
+    mut d: IdleDiscarder,
+    mut mgr: blue_blood.tabs.TabManager,
+) -> SweepReport needs { std.sys.Clock } {
+    d.sweep_at(mut mgr, std.sys.Clock.now())
+}
