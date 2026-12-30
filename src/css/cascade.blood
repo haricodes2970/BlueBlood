@@ -1,10 +1,13 @@
 namespace blue_blood.css.cascade
 
-/// Flat `Copy` computed style record stored 1-to-1 with `DomTree.nodes[i]` (zero heap pointers).
-@derive(Copy, Eq)
+/// Flat computed style record stored 1-to-1 with `DomTree.nodes[i]` (zero heap pointers).
+@derive(Eq)
 pub struct ComputedStyle {
     pub display: blue_blood.css.parser.DisplayKind
     pub flex_dir: blue_blood.css.parser.FlexDir
+    pub text_align: blue_blood.css.parser.TextAlign
+    pub justify: blue_blood.css.parser.JustifyKind
+    pub align_items: blue_blood.css.parser.AlignKind
     pub color: svg.Rgba8
     pub bg: svg.Rgba8
     pub has_bg: bool
@@ -13,11 +16,17 @@ pub struct ComputedStyle {
     pub font_bold: bool
     pub margin_px: f32
     pub padding_px: f32
+    pub padding_x_px: f32
     pub border_px: f32
     pub radius_px: f32
     pub gap_px: f32
     pub width_px: f32
+    pub max_width_px: f32
+    pub min_width_px: f32
     pub height_px: f32
+    pub opacity: f32
+    pub visibility_hidden: bool
+    pub hidden_sr: bool
     pub hidden_by_shields: bool
 }
 
@@ -43,7 +52,7 @@ pub fn StyleTree.clear(mut st: StyleTree) {
 }
 
 pub fn StyleTree.estimated_bytes(st: StyleTree) -> u64 {
-    st.styles.len() * 64
+    st.styles.len() * 96
 }
 
 priv fn default_root_style(dark_mode: bool) -> ComputedStyle {
@@ -53,6 +62,9 @@ priv fn default_root_style(dark_mode: bool) -> ComputedStyle {
     ComputedStyle {
         display: .Block
         flex_dir: .Row
+        text_align: .Left
+        justify: .Start
+        align_items: .Stretch
         color: fg
         bg
         has_bg: false
@@ -61,11 +73,17 @@ priv fn default_root_style(dark_mode: bool) -> ComputedStyle {
         font_bold: false
         margin_px: 0.0
         padding_px: 0.0
+        padding_x_px: 0.0
         border_px: 0.0
         radius_px: 0.0
         gap_px: 6.0
         width_px: 0.0
+        max_width_px: 0.0
+        min_width_px: 0.0
         height_px: 0.0
+        opacity: 1.0
+        visibility_hidden: false
+        hidden_sr: false
         hidden_by_shields: false
     }
 }
@@ -121,6 +139,19 @@ priv fn attr_is_cosmetic_ad(attr: str) -> bool {
 /// Brave `cosmetic_filters` parity: hide ad/sponsored/cookie-banner DOM containers when Shields are UP.
 pub fn is_cosmetic_ad_node(node: blue_blood.dom.tree.DomNode) -> bool {
     attr_is_cosmetic_ad(node.id_attr) || attr_is_cosmetic_ad(node.class_attr)
+}
+
+/// Detect visually hidden accessibility skip-links (`sr-only`, `visually-hidden`, `skip-to-content`).
+priv fn is_sr_only_node(node: blue_blood.dom.tree.DomNode) -> bool {
+    if node.class_attr.is_empty() && node.id_attr.is_empty() {
+        return false
+    }
+    contains_ci(node.class_attr, "sr-only")
+        || contains_ci(node.class_attr, "visually-hidden")
+        || contains_ci(node.class_attr, "screen-reader")
+        || contains_ci(node.class_attr, "show-on-focus")
+        || contains_ci(node.class_attr, "skip-to-content")
+        || contains_ci(node.id_attr, "skip-to-content")
 }
 
 priv fn class_list_contains(class_attr: str, target: str) -> bool {
@@ -241,13 +272,28 @@ priv fn apply_decls(mut st: ComputedStyle, decls: [blue_blood.css.parser.CssProp
             .FontSizePx { px } => st.font_size_px = px
             .FontBold { bold } => st.font_bold = bold
             .MarginPx { px } => st.margin_px = px
-            .PaddingPx { px } => st.padding_px = px
+            .PaddingPx { px } => {
+                st.padding_px = px
+                st.padding_x_px = px
+            }
+            .PaddingXY { y, x } => {
+                st.padding_px = y
+                st.padding_x_px = x
+            }
+            .PaddingXPx { px } => st.padding_x_px = px
             .BorderPx { px } => st.border_px = px
             .BorderColor { rgba } => st.border_color = rgba
             .RadiusPx { px } => st.radius_px = px
             .GapPx { px } => st.gap_px = px
             .WidthPx { px } => st.width_px = px
             .HeightPx { px } => st.height_px = px
+            .MaxWidthPx { px } => st.max_width_px = px
+            .MinWidthPx { px } => st.min_width_px = px
+            .TextAlign { align } => st.text_align = align
+            .JustifyContent { justify } => st.justify = justify
+            .AlignItems { align } => st.align_items = align
+            .Opacity { alpha } => st.opacity = alpha
+            .VisibilityHidden { hidden } => st.visibility_hidden = hidden
         }
     }
 }
@@ -302,11 +348,14 @@ pub fn resolve_styles(
 
     for i in 0..n {
         let node = dom.nodes[i]
-        let inherited = if node.parent != blue_blood.dom.tree.NO_NODE && node.parent.to_u64() < styles.len() {
+        let st = if node.parent != blue_blood.dom.tree.NO_NODE && node.parent.to_u64() < styles.len() {
             let p_st = styles[node.parent.to_u64()]
             ComputedStyle {
                 display: .Block
                 flex_dir: .Row
+                text_align: p_st.text_align
+                justify: .Start
+                align_items: .Stretch
                 color: p_st.color
                 bg: root_base.bg
                 has_bg: false
@@ -315,23 +364,28 @@ pub fn resolve_styles(
                 font_bold: p_st.font_bold
                 margin_px: 0.0
                 padding_px: 0.0
+                padding_x_px: 0.0
                 border_px: 0.0
                 radius_px: 0.0
                 gap_px: 6.0
                 width_px: 0.0
+                max_width_px: 0.0
+                min_width_px: 0.0
                 height_px: 0.0
+                opacity: p_st.opacity
+                visibility_hidden: p_st.visibility_hidden
+                hidden_sr: p_st.hidden_sr
                 hidden_by_shields: p_st.hidden_by_shields
             }
         } else {
-            root_base
+            default_root_style(dark_mode)
         }
 
-        let st = inherited
         apply_ua_defaults(mut st, node, dark_mode)
 
-        if st.hidden_by_shields {
+        if st.hidden_by_shields || st.hidden_sr {
             st.display = .None
-            styles.push(st)
+            styles.push(move st)
             continue
         }
 
@@ -339,7 +393,14 @@ pub fn resolve_styles(
             st.display = .None
             st.hidden_by_shields = true
             cosmetic_hidden += 1
-            styles.push(st)
+            styles.push(move st)
+            continue
+        }
+
+        if is_sr_only_node(node) {
+            st.display = .None
+            st.hidden_sr = true
+            styles.push(move st)
             continue
         }
 
@@ -366,12 +427,16 @@ pub fn resolve_styles(
                 apply_decls(mut st, sheet.rules[r_idx].decls.view_of())
             }
             if !node.style_attr.is_empty() {
-                let inline_decls = blue_blood.css.parser.parse_declarations(node.style_attr)
+                let inline_decls = if sheet.vars.is_empty() {
+                    blue_blood.css.parser.parse_declarations(node.style_attr)
+                } else {
+                    blue_blood.css.parser.parse_declarations_with_vars(node.style_attr, sheet.vars.view_of())
+                }
                 apply_decls(mut st, inline_decls.view_of())
             }
         }
 
-        styles.push(st)
+        styles.push(move st)
     }
 
     StyleTree {

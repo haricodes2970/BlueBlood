@@ -1,0 +1,78 @@
+namespace blue_blood.css.css_phase10_tests
+
+test "Phase 10 CSS parses rgb/rgba, :root var(--*), multi-value padding, max-width, text-align, flex align, and visibility" {
+    let raw: [u8] = """
+<!doctype html>
+<html>
+  <head>
+    <style>
+      :root {
+        --brand-blue: #2b7fe0;
+        --card-bg: rgba(23, 35, 60, 0.5);
+      }
+      .panel {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        max-width: 840px;
+        min-width: 320px;
+        padding: 12px 24px;
+        text-align: center;
+        color: var(--brand-blue);
+        background-color: var(--card-bg);
+        opacity: 0.85;
+      }
+      .ghost {
+        visibility: hidden;
+        color: var(--missing, rgb(92, 168, 255));
+      }
+    </style>
+  </head>
+  <body>
+    <a class="sr-only" href="#main">Skip to content</a>
+    <div id="hero" class="panel"><p>Styled Box</p></div>
+    <span id="g" class="ghost">Invisible</span>
+  </body>
+</html>
+"""
+    let dom = blue_blood.dom.html_parser.parse_html(raw, "https://blood-lang.org/")
+    let sheet = blue_blood.css.parser.parse_dom_stylesheets(dom)
+    assert sheet.vars.len() == 2
+    let st_tree = blue_blood.css.cascade.resolve_styles(
+        dom,
+        sheet,
+        blue_blood.css.cascade.CascadeOptions { shields_up: true, dark_mode: true },
+    )
+
+    let found_sr: bool = false
+    let found_hero: bool = false
+    let found_ghost: bool = false
+    for i in 0..dom.nodes.len() {
+        if dom.nodes[i].class_attr == "sr-only" {
+            assert st_tree.styles[i].display == .None
+            assert st_tree.styles[i].hidden_sr
+            assert !st_tree.styles[i].hidden_by_shields
+            found_sr = true
+        }
+        if dom.nodes[i].id_attr == "hero" {
+            assert st_tree.styles[i].display == .Flex
+            assert st_tree.styles[i].justify == .SpaceBetween
+            assert st_tree.styles[i].align_items == .Center
+            assert st_tree.styles[i].max_width_px == 840.0
+            assert st_tree.styles[i].min_width_px == 320.0
+            assert st_tree.styles[i].padding_px == 12.0
+            assert st_tree.styles[i].padding_x_px == 24.0
+            assert st_tree.styles[i].text_align == .Center
+            assert st_tree.styles[i].color == svg.rgba(43, 127, 224, 255)
+            assert st_tree.styles[i].bg.r == 23 && st_tree.styles[i].bg.g == 35 && st_tree.styles[i].bg.b == 60
+            assert st_tree.styles[i].bg.a >= 127 && st_tree.styles[i].bg.a <= 128
+            found_hero = true
+        }
+        if dom.nodes[i].id_attr == "g" {
+            assert st_tree.styles[i].visibility_hidden
+            assert st_tree.styles[i].color == svg.rgba(92, 168, 255, 255)
+            found_ghost = true
+        }
+    }
+    assert found_sr && found_hero && found_ghost
+}

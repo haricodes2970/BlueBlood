@@ -18,6 +18,32 @@ pub enum FlexDir {
     Column
 }
 
+/// Supported CSS `text-align` values.
+@derive(Copy, Eq, Show)
+pub enum TextAlign {
+    Left
+    Center
+    Right
+}
+
+/// Supported CSS `justify-content` values.
+@derive(Copy, Eq, Show)
+pub enum JustifyKind {
+    Start
+    Center
+    End
+    SpaceBetween
+}
+
+/// Supported CSS `align-items` values.
+@derive(Copy, Eq, Show)
+pub enum AlignKind {
+    Start
+    Center
+    End
+    Stretch
+}
+
 /// Parsed CSS property declaration.
 @derive(Copy, Eq)
 pub enum CssProp {
@@ -29,12 +55,28 @@ pub enum CssProp {
     FontBold { bold: bool }
     MarginPx { px: f32 }
     PaddingPx { px: f32 }
+    PaddingXY { y: f32, x: f32 }
+    PaddingXPx { px: f32 }
     BorderPx { px: f32 }
     BorderColor { rgba: svg.Rgba8 }
     RadiusPx { px: f32 }
     GapPx { px: f32 }
     WidthPx { px: f32 }
     HeightPx { px: f32 }
+    MaxWidthPx { px: f32 }
+    MinWidthPx { px: f32 }
+    TextAlign { align: TextAlign }
+    JustifyContent { justify: JustifyKind }
+    AlignItems { align: AlignKind }
+    Opacity { alpha: f32 }
+    VisibilityHidden { hidden: bool }
+}
+
+/// CSS custom property pair (`--name: value`) extracted from `:root` or stylesheet rules.
+@derive(Eq, Show)
+pub struct CssVar {
+    pub name: str
+    pub value: str
 }
 
 /// Single simple/compound CSS selector (`tag`, `.class`, `#id`, `tag.class`, `*`) with W3C specificity.
@@ -54,13 +96,14 @@ pub struct CssRule {
     pub order: u32
 }
 
-/// Parsed stylesheet owning a flat vector of rules.
+/// Parsed stylesheet owning a flat vector of rules and resolved `--*` custom properties.
 pub struct Stylesheet {
     pub rules: Vec<CssRule>
+    pub vars: Vec<CssVar>
 }
 
 pub fn Stylesheet.empty() -> Stylesheet {
-    Stylesheet { rules: [] }
+    Stylesheet { rules: [], vars: [] }
 }
 
 priv fn ascii_lower(b: u8) -> u8 {
@@ -183,14 +226,111 @@ pub fn parse_length_px(raw: str) -> Option<f32> {
     }
 }
 
-/// Parse a CSS color (`#fff`, `#1e293b`, `crimson`, `rgb(10, 20, 30)`) reusing `pkg/svg`.
+priv fn clamp_u8_f64(v: f64) -> u8 {
+    if v <= 0.0 {
+        0u8
+    } else if v >= 255.0 {
+        255u8
+    } else {
+        (v + 0.5).to_u8()
+    }
+}
+
+priv fn parse_rgb_fn(cleaned: str) -> Option<svg.Rgba8> {
+    let low = lower_str(cleaned)
+    let is_rgba = low.starts_with("rgba(") && low.ends_with(")")
+    let is_rgb = low.starts_with("rgb(") && low.ends_with(")")
+    if !is_rgba && !is_rgb {
+        return .None
+    }
+    let start: u64 = if is_rgba { 5 } else { 4 }
+    let inner = cleaned[start..(cleaned.len() - 1)].trim()
+    let parts = inner.split(",")
+    if parts.len() < 3 {
+        return .None
+    }
+    let .Ok(rf) = (try std.num.parse_f64(parts[0].trim())) else { return .None }
+    let .Ok(gf) = (try std.num.parse_f64(parts[1].trim())) else { return .None }
+    let .Ok(bf) = (try std.num.parse_f64(parts[2].trim())) else { return .None }
+    let alpha_u8: u8 = if parts.len() >= 4 {
+        match (try std.num.parse_f64(parts[3].trim())) {
+            .Ok(af) => {
+                if af <= 1.0 { clamp_u8_f64(af * 255.0) } else { clamp_u8_f64(af) }
+            }
+            .Err(_) => 255u8
+        }
+    } else {
+        255u8
+    }
+    .Some(svg.rgba(clamp_u8_f64(rf), clamp_u8_f64(gf), clamp_u8_f64(bf), alpha_u8))
+}
+
+/// Parse a CSS color (`#fff`, `#1e293b`, `crimson`, `rgb(...)`, `rgba(...)`) reusing `pkg/svg`.
 pub fn parse_css_color(raw: str) -> Option<svg.Rgba8> {
     let cleaned = strip_important(raw)
     if cleaned.is_empty() {
         return .None
     }
+    if parse_rgb_fn(cleaned) is .Some(c) {
+        return .Some(c)
+    }
     let bytes: [u8] = cleaned
     svg.parse_color(bytes, svg.Span { start: 0, end: bytes.len() })
+}
+
+priv fn resolve_var_value(raw_val: str, vars: [CssVar]) -> str {
+    let trimmed = raw_val.trim()
+    let low = lower_str(trimmed)
+    if !low.starts_with("var(") || !low.ends_with(")") || trimmed.len() <= 5 {
+        return trimmed
+    }
+    let inner = trimmed[4..(trimmed.len() - 1)].trim()
+    let b: [u8] = inner
+    let comma: Option<u64> = loop (i: u64 = 0) {
+        if i >= b.len() {
+            break .None
+        }
+        if b[i] == ',' {
+            break .Some(i)
+        }
+        continue(i + 1)
+    }
+    let var_name = match comma {
+        .Some(ci) => inner[0..ci].trim()
+        .None => inner.clone()
+    }
+    let fallback = match comma {
+        .Some(ci) => inner[(ci + 1)..inner.len()].trim()
+        .None => ""
+    }
+    for v in vars {
+        if v.name == var_name {
+            return v.value.clone()
+        }
+    }
+    fallback
+}
+
+priv fn parse_box_shorthand_xy(val: str) -> Option<(f32, f32)> {
+    let cleaned = strip_important(val)
+    let raw_toks = cleaned.split(" ")
+    let nums: Vec<f32> = []
+    for tok in raw_toks {
+        let t = tok.trim()
+        if t.is_empty() {
+            continue
+        }
+        if parse_length_px(t) is .Some(px) {
+            nums.push(px)
+        }
+    }
+    if nums.is_empty() {
+        .None
+    } else if nums.len() == 1 {
+        .Some((nums[0], nums[0]))
+    } else {
+        .Some((nums[0], nums[1]))
+    }
 }
 
 priv fn parse_border_shorthand(val: str, mut out: Vec<CssProp>) {
@@ -209,8 +349,8 @@ priv fn parse_border_shorthand(val: str, mut out: Vec<CssProp>) {
     }
 }
 
-/// Parse a CSS declaration block (`color: #fff; display: flex; gap: 12px`).
-pub fn parse_declarations(raw_block: str) -> Vec<CssProp> {
+/// Parse a CSS declaration block resolving any `var(--name)` references against `vars`.
+pub fn parse_declarations_with_vars(raw_block: str, vars: [CssVar]) -> Vec<CssProp> {
     let no_comments = strip_css_comments(raw_block)
     let decls: Vec<CssProp> = []
     let parts = no_comments.split(";")
@@ -231,8 +371,12 @@ pub fn parse_declarations(raw_block: str) -> Vec<CssProp> {
         }
         let .Some(c_idx) = colon else { continue }
         let prop = lower_str(item[0..c_idx].trim())
-        let val = strip_important(item[(c_idx + 1)..item.len()].clone())
-        if prop.is_empty() || val.is_empty() {
+        let raw_val = strip_important(item[(c_idx + 1)..item.len()].clone())
+        if prop.is_empty() || raw_val.is_empty() || prop.starts_with("--") {
+            continue
+        }
+        let val = resolve_var_value(raw_val, vars)
+        if val.is_empty() {
             continue
         }
         let val_low = lower_str(val)
@@ -251,6 +395,32 @@ pub fn parse_declarations(raw_block: str) -> Vec<CssProp> {
                 match val_low {
                     "row" | "row-reverse" => decls.push(.FlexDirection { dir: .Row })
                     "column" | "column-reverse" => decls.push(.FlexDirection { dir: .Column })
+                    _ => ()
+                }
+            }
+            "justify-content" => {
+                match val_low {
+                    "center" => decls.push(.JustifyContent { justify: .Center })
+                    "flex-end" | "end" | "right" => decls.push(.JustifyContent { justify: .End })
+                    "space-between" | "space-around" | "space-evenly" => decls.push(.JustifyContent { justify: .SpaceBetween })
+                    "flex-start" | "start" | "left" => decls.push(.JustifyContent { justify: .Start })
+                    _ => ()
+                }
+            }
+            "align-items" => {
+                match val_low {
+                    "center" => decls.push(.AlignItems { align: .Center })
+                    "flex-end" | "end" => decls.push(.AlignItems { align: .End })
+                    "stretch" => decls.push(.AlignItems { align: .Stretch })
+                    "flex-start" | "start" => decls.push(.AlignItems { align: .Start })
+                    _ => ()
+                }
+            }
+            "text-align" => {
+                match val_low {
+                    "center" => decls.push(.TextAlign { align: .Center })
+                    "right" | "end" => decls.push(.TextAlign { align: .Right })
+                    "left" | "start" => decls.push(.TextAlign { align: .Left })
                     _ => ()
                 }
             }
@@ -278,9 +448,23 @@ pub fn parse_declarations(raw_block: str) -> Vec<CssProp> {
                     decls.push(.MarginPx { px })
                 }
             }
-            "padding" | "padding-top" | "padding-left" => {
+            "padding" => {
+                if parse_box_shorthand_xy(val) is .Some((py, px)) {
+                    if py == px {
+                        decls.push(.PaddingPx { px: py })
+                    } else {
+                        decls.push(.PaddingXY { y: py, x: px })
+                    }
+                }
+            }
+            "padding-top" | "padding-bottom" => {
                 if parse_length_px(val) is .Some(px) {
                     decls.push(.PaddingPx { px })
+                }
+            }
+            "padding-left" | "padding-right" => {
+                if parse_length_px(val) is .Some(px) {
+                    decls.push(.PaddingXPx { px })
                 }
             }
             "border" => parse_border_shorthand(val, mut decls)
@@ -309,15 +493,44 @@ pub fn parse_declarations(raw_block: str) -> Vec<CssProp> {
                     decls.push(.WidthPx { px })
                 }
             }
+            "max-width" => {
+                if parse_length_px(val) is .Some(px) {
+                    decls.push(.MaxWidthPx { px })
+                }
+            }
+            "min-width" => {
+                if parse_length_px(val) is .Some(px) {
+                    decls.push(.MinWidthPx { px })
+                }
+            }
             "height" => {
                 if parse_length_px(val) is .Some(px) {
                     decls.push(.HeightPx { px })
+                }
+            }
+            "opacity" => {
+                if (try std.num.parse_f64(val)) is .Ok(op) {
+                    let clamped = if op < 0.0 { 0.0 } else if op > 1.0 { 1.0 } else { op }
+                    decls.push(.Opacity { alpha: clamped.to_f32() })
+                }
+            }
+            "visibility" => {
+                if val_low == "hidden" || val_low == "collapse" {
+                    decls.push(.VisibilityHidden { hidden: true })
+                } else if val_low == "visible" {
+                    decls.push(.VisibilityHidden { hidden: false })
                 }
             }
             _ => ()
         }
     }
     decls
+}
+
+/// Parse a CSS declaration block (`color: #fff; display: flex; gap: 12px`).
+pub fn parse_declarations(raw_block: str) -> Vec<CssProp> {
+    let empty_vars: [CssVar] = []
+    parse_declarations_with_vars(raw_block, empty_vars)
 }
 
 /// Parse one simple/compound CSS selector (e.g. `div.card`, `#hero`, `.btn`, `h1`, `*`).
@@ -413,12 +626,48 @@ pub fn parse_selector(raw_sel: str) -> Option<Selector> {
     })
 }
 
-/// Parse a full CSS stylesheet into flat `CssRule`s, skipping `@media`/`@keyframes` blocks safely.
+priv fn collect_custom_vars(raw_block: str, mut vars: Vec<CssVar>) {
+    if vars.len() >= 128 {
+        return
+    }
+    for part in raw_block.split(";") {
+        let item = part.trim()
+        if !item.starts_with("--") {
+            continue
+        }
+        let b: [u8] = item
+        let colon: Option<u64> = loop (i: u64 = 0) {
+            if i >= b.len() { break .None }
+            if b[i] == ':' { break .Some(i) }
+            continue(i + 1)
+        }
+        let .Some(ci) = colon else { continue }
+        let name = item[0..ci].trim()
+        let val = strip_important(item[(ci + 1)..item.len()].clone())
+        if name.is_empty() || val.is_empty() {
+            continue
+        }
+        let updated = for i in 0..vars.len() {
+            if vars[i].name == name {
+                vars[i].value = val.clone()
+                break true
+            }
+        } else {
+            false
+        }
+        if !updated && vars.len() < 128 {
+            vars.push(CssVar { name, value: val })
+        }
+    }
+}
+
+/// Parse a full CSS stylesheet into flat `CssRule`s and `--*` custom properties.
 pub fn parse_stylesheet(css_text: str) -> Stylesheet {
     let clean = strip_css_comments(css_text)
     let b: [u8] = clean
     let n = b.len()
     let rules: Vec<CssRule> = []
+    let vars: Vec<CssVar> = []
     let pos: u64 = 0
     let order: u32 = 0
 
@@ -469,7 +718,8 @@ pub fn parse_stylesheet(css_text: str) -> Stylesheet {
             pos += 1
         }
 
-        let decls = parse_declarations(decl_raw)
+        collect_custom_vars(decl_raw, mut vars)
+        let decls = parse_declarations_with_vars(decl_raw, vars.view_of())
         if decls.is_empty() {
             continue
         }
@@ -489,7 +739,7 @@ pub fn parse_stylesheet(css_text: str) -> Stylesheet {
         }
     }
 
-    Stylesheet { rules }
+    Stylesheet { rules, vars }
 }
 
 /// Merge all `<style>` sheets embedded in `dom` into a single `Stylesheet`.
