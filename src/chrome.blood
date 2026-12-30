@@ -298,17 +298,24 @@ pub fn draw_toolbar(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blood.
     }
 }
 
-/// Seamless 2.5pt luminous cerulean loading progress beam fused directly under the navbar.
+/// Seamless 2.5pt spring-smoothed luminous cerulean loading progress beam fused directly under the navbar.
 pub fn draw_loading_progress_bar(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
     let p = blue_blood.theme.tokens.ThemePalette.of(s.dark_mode)
     let idx = s.tabs.active_index
-    if idx >= s.tabs.tabs.len() || !s.tabs.tabs[idx].loading {
+    let is_loading = idx < s.tabs.tabs.len() && s.tabs.tabs[idx].loading
+    let target_p: f32 = if is_loading {
+        let raw_p = s.tabs.tabs[idx].loading_progress
+        if raw_p < 0.12 { 0.12 } else if raw_p > 1.0 { 1.0 } else { raw_p }
+    } else {
+        0.0
+    }
+    let smooth_p = v.spring("load_beam_p", target_p, motion.SETTLE)
+    if !is_loading && smooth_p < 0.01 {
         let hairline = v.style(ui.Style { bg: .Some(p.border_subtle) })
         v.rect("nav_hairline", ui.Box { style: hairline, w: .Fill, h: .Fixed { pt: 1.0 } })
         return
     }
-    let raw_p = s.tabs.tabs[idx].loading_progress
-    let clamped = if raw_p < 0.12 { 0.12 } else if raw_p > 1.0 { 1.0 } else { raw_p }
+    let clamped = if smooth_p < 0.05 { 0.05 } else if smooth_p > 1.0 { 1.0 } else { smooth_p }
     let fill_pt = clamped * 1280.0
     let track_st = v.style(ui.Style { bg: .Some(p.surface_alt) })
     let fill_st = v.style(ui.Style {
@@ -371,9 +378,10 @@ pub fn draw_find_bar(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blood
     }
 }
 
-/// Warm Blue collapsible right-hand Side Panel (`Marks | Read | Hist | Tools`).
+/// Warm Blue collapsible right-hand Side Panel (`Marks | Read | Hist | Tools`) with spring slide.
 pub fn draw_side_panel(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
-    if !s.side_panel.open {
+    let panel_w = v.spring("side_panel_w", if s.side_panel.open { 274.0 } else { 0.0 }, motion.SETTLE)
+    if !s.side_panel.open && panel_w < 4.0 {
         return
     }
     let p = blue_blood.theme.tokens.ThemePalette.of(s.dark_mode)
@@ -386,6 +394,7 @@ pub fn draw_side_panel(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blo
         bg: .Some(p.surface_alt)
         border_w: 1.0
         border: .Some(p.border_subtle)
+        clip_children: true
     })
     let tab_on_st = v.style(blue_blood.theme.tokens.primary_pill_style(p))
     let tab_off_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
@@ -393,7 +402,8 @@ pub fn draw_side_panel(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blo
     let ghost_row_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
     let head_st = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(13.5, 2u8) })
 
-    v.col("side_panel_rail", ui.Box { style: rail_st, w: .Fixed { pt: 274.0 }, h: .Fill, gap: 10.0 }) { mut v =>
+    let draw_w = if panel_w < 4.0 { 4.0 } else { panel_w }
+    v.col("side_panel_rail", ui.Box { style: rail_st, w: .Fixed { pt: draw_w }, h: .Fill, gap: 10.0 }) { mut v =>
         v.row("sp_tabs", ui.Box { gap: 4.0, align: .Center }) { mut v =>
             v.button_box("sp_t_bm", "Marks", .Hug, .Fixed { pt: 26.0 }, if s.side_panel.active_tab is .Bookmarks { tab_on_st } else { tab_off_st }, .SelectSidePanelTab { tab: .Bookmarks })
             v.button_box("sp_t_rl", "Read", .Hug, .Fixed { pt: 26.0 }, if s.side_panel.active_tab is .ReadingList { tab_on_st } else { tab_off_st }, .SelectSidePanelTab { tab: .ReadingList })
@@ -442,9 +452,10 @@ pub fn draw_side_panel(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blo
     }
 }
 
-/// Warm Blue collapsible bottom DevTools drawer (`Elements | Network | Source`).
+/// Warm Blue collapsible bottom DevTools drawer (`Elements | Network | Source`) with spring slide.
 pub fn draw_devtools_drawer(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
-    if !s.devtools.open {
+    let dt_h = v.spring("devtools_h", if s.devtools.open { 224.0 } else { 0.0 }, motion.SETTLE)
+    if !s.devtools.open && dt_h < 4.0 {
         return
     }
     let p = blue_blood.theme.tokens.ThemePalette.of(s.dark_mode)
@@ -453,13 +464,15 @@ pub fn draw_devtools_drawer(s: blue_blood.shell.BrowserState, mut v: ui.View<blu
         bg: .Some(p.surface_alt)
         border_w: 1.0
         border: .Some(p.border_strong)
+        clip_children: true
     })
     let tab_on_st = v.style(blue_blood.theme.tokens.primary_pill_style(p))
     let tab_off_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
     let close_st = v.style(blue_blood.theme.tokens.icon_circle_style(p, false))
     let meta_st = v.style(ui.Style { color: .Some(p.text_secondary), font: ui.Font.sized(12.5, 4u8) })
 
-    v.col("devtools_drawer", ui.Box { style: drawer_st, w: .Fill, h: .Fixed { pt: 224.0 }, gap: 8.0 }) { mut v =>
+    let draw_h = if dt_h < 4.0 { 4.0 } else { dt_h }
+    v.col("devtools_drawer", ui.Box { style: drawer_st, w: .Fill, h: .Fixed { pt: draw_h }, gap: 8.0 }) { mut v =>
         v.row("dt_bar", ui.Box { gap: 6.0, align: .Center, justify: .SpaceBetween }) { mut v =>
             v.row("dt_tabs_l", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                 v.button_box("dt_el", "Elements", .Hug, .Fixed { pt: 26.0 }, if s.devtools.active_tab is .Elements { tab_on_st } else { tab_off_st }, .SelectDevToolsTab { tab: .Elements })
