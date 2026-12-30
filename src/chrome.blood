@@ -49,6 +49,7 @@ pub fn draw_tab_items(s: blue_blood.shell.BrowserState, vertical: bool, mut v: u
     let title_inact_st = v.style(ui.Style { color: .Some(p.text_secondary), font: ui.Font.sized(12.5, 0u8) })
     let close_st = v.style(blue_blood.theme.tokens.icon_circle_style(p, false))
     let plus_st = v.style(blue_blood.theme.tokens.icon_circle_style(p, false))
+    let fav_st = v.style(ui.Style { corners: .Rounded, radius: 3.0 })
 
     // Top-left clickable BBB sapphire crest returns to blood://newtab.
     blue_blood.theme.logo.draw_bbb_button(mut v, "bbb_strip_logo", 28.0, s.dark_mode, .GoHome)
@@ -84,8 +85,12 @@ pub fn draw_tab_items(s: blue_blood.shell.BrowserState, vertical: bool, mut v: u
         }) { mut v =>
             v.row("tab_left_$i", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                 v.rect("tab_bar_$i", ui.Box { style: cont_bar_st, w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 16.0 } })
-                v.canvas_static("tab_ico_$i", ui.Size { w: 14.0, h: 14.0 }) { mut ctx =>
-                    blue_blood.theme.icons.draw_icon(mut ctx, glyph, 14.0, icon_ink)
+                if !slept && !tab.favicon_key.is_empty() && (s.gpu_textures.lookup(tab.favicon_key) is .Some((fav_id, _, _))) {
+                    v.image_styled("tab_fav_$i", ui.Size { w: 15.0, h: 15.0 }, fav_id, fav_st)
+                } else {
+                    v.canvas_static("tab_ico_$i", ui.Size { w: 14.0, h: 14.0 }) { mut ctx =>
+                        blue_blood.theme.icons.draw_icon(mut ctx, glyph, 14.0, icon_ink)
+                    }
                 }
                 v.text("tab_txt_$i", lbl, if is_active { title_act_st } else { title_inact_st })
             }

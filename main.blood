@@ -96,9 +96,12 @@ priv fn launch_gui_with_worker(move initial_state: blue_blood.shell.BrowserState
     needs { ui.WindowHost, std.tasks.Tasks, http.Client, std.sys.Clock, std.sys.Fs }
 {
     scope {
-        let jobs = std.sync.Channel.new<blue_blood.net.client.FetchJob>(32)
-        let results = std.sync.Channel.new<blue_blood.net.client.FetchOutcome>(32)
-        let worker = fork {
+        let jobs = std.sync.Channel.new<blue_blood.net.client.FetchJob>(64)
+        let results = std.sync.Channel.new<blue_blood.net.client.FetchOutcome>(64)
+        let worker_1 = fork {
+            blue_blood.net.client.worker_loop(jobs, results)
+        }
+        let worker_2 = fork {
             blue_blood.net.client.worker_loop(jobs, results)
         }
 
@@ -132,7 +135,8 @@ priv fn launch_gui_with_worker(move initial_state: blue_blood.shell.BrowserState
         }
 
         std.sync.Channel.close(jobs)
-        let _ = std.tasks.Task.join_ok(move worker)
+        let _ = std.tasks.Task.join_ok(move worker_1)
+        let _ = std.tasks.Task.join_ok(move worker_2)
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move results)
         exit_code
