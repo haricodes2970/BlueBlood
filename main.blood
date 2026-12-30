@@ -2,7 +2,7 @@ namespace blue_blood
 
 /// Diagnostic banner used by `--version` and `--smoke` CLI verification.
 pub fn banner() -> str {
-    "Blue Blood v0.9.0 (Phase 9 GPU Texture Engine & Async Subresource Pipeline | Blood 0.0.27 | Zero-GC)\n"
+    "Blue Blood v0.10.0 (Phase 10 Styled Pure-Blood Webpage Engine | Blood 0.0.27 | Zero-GC)\n"
 }
 
 priv fn run_cli_profile_check() -> u8 needs { std.sys.Stdio, crypto.Crypto } fails { std.sys.IoError } {

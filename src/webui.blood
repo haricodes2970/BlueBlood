@@ -729,10 +729,10 @@ priv fn draw_about_page(
                     blue_blood.theme.logo.draw_bbb_logo(mut ctx, 48.0, p.dark)
                 }
                 v.col("about_titles", ui.Box { gap: 3.0 }) { mut v =>
-                    v.text("about_t", "BlueBlood Browser v0.9.0", title_st)
+                    v.text("about_t", "BlueBlood Browser v0.10.0", title_st)
                     v.text(
                         "about_s",
-                        "Phase 9 GPU Texture Engine & Async Subresources  •  100% Pure Blood 0.0.27  •  Zero-GC Linux GPU",
+                        "Phase 10 Styled Pure-Blood Webpage Engine  •  100% Pure Blood 0.0.27  •  Zero-GC Linux GPU",
                         sub_st,
                     )
                 }

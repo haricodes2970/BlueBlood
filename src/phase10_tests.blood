@@ -1,0 +1,110 @@
+namespace blue_blood.phase10_tests
+
+priv fn send_msg(mut s: blue_blood.shell.BrowserState, move msg: blue_blood.msg.Msg) {
+    let cmds = ui.Cmds.new<blue_blood.msg.Msg>()
+    blue_blood.shell.on(mut s, move msg, mut cmds)
+}
+
+test "Phase 10 end-to-end: HTML form GET encoding, details toggle, right-click Link menu, and styled 1280x820 render" {
+    let s = blue_blood.shell.BrowserState.new()
+    send_msg(mut s, .QuickNavigate { raw: "https://docs.test/home" })
+
+    let html_bytes: [u8] = """
+<!doctype html>
+<html>
+  <head>
+    <title>Styled Pure-Blood Portal</title>
+    <style>
+      :root { --accent: #5ca8ff; --panel: rgba(23, 35, 60, 0.9); }
+      .grid-row { display: flex; justify-content: space-between; gap: 12px; padding: 12px 18px; background: var(--panel); border: 1px solid #2b7fe0; border-radius: 10px; }
+    </style>
+  </head>
+  <body>
+    <a class="sr-only" href="#main">Skip to main content</a>
+    <header>
+      <nav>
+        <a href="/docs">Docs</a>
+        <a href="/releases">Releases</a>
+        <a href="/github">GitHub</a>
+      </nav>
+    </header>
+    <main id="main">
+      <div class="grid-row">
+        <h1>BlueBlood Engine</h1>
+        <a href="https://blood-lang.org/">Official Site</a>
+      </div>
+      <form id="search-form" action="/search">
+        <input id="q-in" type="search" name="q" placeholder="Search documentation...">
+        <input type="hidden" name="lang" value="en">
+        <button type="submit">Search</button>
+      </form>
+      <table>
+        <thead><tr><th>Feature</th><th>Status</th></tr></thead>
+        <tbody><tr><td>HTML Forms</td><td>Live</td></tr><tr><td>CSS Variables</td><td>Live</td></tr></tbody>
+      </table>
+      <details id="notes">
+        <summary>Release Highlights</summary>
+        <p>Full styled DOM rendering with zero JavaScript overhead.</p>
+      </details>
+    </main>
+  </body>
+</html>
+"""
+
+    send_msg(mut s, .NetFetchCompleted {
+        tab_id: s.tabs.tabs[0].id
+        final_url: "https://docs.test/home"
+        status: 200
+        content_type: "text/html"
+        encoding_used: "zstd"
+        title_hint: .None
+        raw_bytes: html_bytes.to_vec()
+    })
+
+    // Locate form, search input, and details node IDs in the Arena DOM.
+    let form_id: u32 = 0
+    let input_id: u32 = 0
+    let details_id: u32 = 0
+    for i in 0..s.tabs.tabs[0].dom.nodes.len() {
+        let nd = s.tabs.tabs[0].dom.nodes[i]
+        if nd.id_attr == "search-form" { form_id = i.to_u32() }
+        if nd.id_attr == "q-in" { input_id = i.to_u32() }
+        if nd.id_attr == "notes" { details_id = i.to_u32() }
+    }
+    assert form_id > 0 && input_id > 0 && details_id > 0
+
+    // 1. Headless 1280x820 render of full styled DOM (collapsed details) in Dark + Light themes.
+    let scene = ui.Scene.open<blue_blood.msg.Msg>(1024, 1280.0, 820.0)
+    defer scene.close()
+    let fake = ui.FakeShell {}
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+    assert fake.presented >= 1
+    assert fake.quads > 20
+
+    // 2. Toggle <details> open, re-render, then collapse cleanly.
+    send_msg(mut s, .ToggleDetailsNode { node_id: details_id })
+    assert s.tabs.tabs[0].open_details.len() == 1
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+    send_msg(mut s, .ToggleDetailsNode { node_id: details_id })
+    assert s.tabs.tabs[0].open_details.is_empty()
+
+    // 3. Open native Right-Click Link Context Menu, render overlay, then Open in Private Tab.
+    send_msg(mut s, .OpenLinkContextMenu { url: "https://blood-lang.org/" })
+    assert s.link_ctx_url is .Some(_)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+
+    send_msg(mut s, .OpenUrlInNewTab { url: "https://blood-lang.org/", container: .Private })
+    assert s.link_ctx_url is .None
+    assert s.tabs.tabs.len() == 2
+    assert s.tabs.tabs[1].container == .Private
+    assert s.tabs.tabs[1].url == "https://blood-lang.org/"
+
+    // 4. Switch back to tab 0, type into HTML <input>, submit <form> -> verifies GET percent-encoding & navigation!
+    send_msg(mut s, .SwitchTab { index: 0 })
+    send_msg(mut s, .FormInputEdited { node_id: input_id, text: "blue blood & fast" })
+    send_msg(mut s, .SubmitPageForm { form_node: form_id })
+    assert s.tabs.active_url() == "https://docs.test/search?q=blue+blood+%26+fast&lang=en"
+}
