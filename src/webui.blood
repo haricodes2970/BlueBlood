@@ -466,7 +466,8 @@ priv fn draw_external_viewport(
                     theme,
                 )
                 ui.kit.badge(mut v, "ext_cont", active_tab.container.label(), .Accent, theme)
-                ui.kit.badge(mut v, "ext_dom", "DOM: ${active_tab.dom.node_count()} nodes | CSS: ${active_tab.styles.rule_count} rules | Hidden Ads: ${active_tab.styles.cosmetic_hidden_count}", .Link, theme)
+                let _ = active_tab.layout.hit_test_link(active_tab.dom, 0.0, 0.0)
+                ui.kit.badge(mut v, "ext_dom", "DOM: ${active_tab.dom.node_count()} | CSS: ${active_tab.styles.rule_count} | Boxes: ${active_tab.layout.boxes.len()} (Flex ${active_tab.layout.flex_containers})", .Link, theme)
                 ui.kit.badge(mut v, "ext_ram", "${active_tab.estimated_bytes()} B resident", .Neutral, theme)
                 ui.kit.button(
                     mut v,

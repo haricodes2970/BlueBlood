@@ -1,0 +1,410 @@
+namespace blue_blood.layout.box_tree
+
+pub const MAX_LAYOUT_BOXES: u64 = 1024
+pub const MIN_ZOOM: f32 = 0.5
+pub const MAX_ZOOM: f32 = 2.5
+
+/// Axis-aligned rectangle in layout coordinates (points).
+@derive(Copy, Eq, Show)
+pub struct Rect {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+}
+
+/// Pure point-in-rectangle hit check (0 heap allocations).
+pub fn Rect.contains(r: Rect, px: f32, py: f32) -> bool {
+    px >= r.x && px <= (r.x + r.w) && py >= r.y && py <= (r.y + r.h)
+}
+
+/// Flat `Copy` laid-out geometry box paired back to a `DomTree` node via `node_id`.
+@derive(Copy, Eq)
+pub struct LayoutBox {
+    pub node_id: u32
+    pub rect: Rect
+    pub content_rect: Rect
+    pub bg: svg.Rgba8
+    pub has_bg: bool
+    pub border_color: svg.Rgba8
+    pub border_px: f32
+    pub radius_px: f32
+    pub color: svg.Rgba8
+    pub font_size_px: f32
+    pub is_link: bool
+    pub is_flex_item: bool
+}
+
+/// Complete laid-out geometry tree for a browser tab at a given viewport width and zoom factor.
+pub struct LayoutTree {
+    pub boxes: Vec<LayoutBox>
+    pub viewport_w: f32
+    pub content_h: f32
+    pub zoom: f32
+    pub flex_containers: u64
+}
+
+pub fn LayoutTree.empty() -> LayoutTree {
+    LayoutTree {
+        boxes: []
+        viewport_w: 0.0
+        content_h: 0.0
+        zoom: 1.0
+        flex_containers: 0
+    }
+}
+
+pub fn LayoutTree.clear(mut lt: LayoutTree) {
+    lt.boxes = []
+    lt.content_h = 0.0
+    lt.flex_containers = 0
+}
+
+pub fn LayoutTree.estimated_bytes(lt: LayoutTree) -> u64 {
+    lt.boxes.len() * 112
+}
+
+pub fn clamp_zoom(z: f32) -> f32 {
+    if z < MIN_ZOOM {
+        MIN_ZOOM
+    } else if z > MAX_ZOOM {
+        MAX_ZOOM
+    } else {
+        z
+    }
+}
+
+priv fn estimate_text_height(char_count: u64, font_px: f32, avail_w: f32) -> f32 {
+    let safe_font = if font_px < 8.0 { 8.0 } else { font_px }
+    let line_h = safe_font * 1.45
+    if char_count == 0 {
+        return line_h
+    }
+    let char_w = safe_font * 0.56
+    let safe_w = if avail_w < char_w * 4.0 { char_w * 4.0 } else { avail_w }
+    let chars_per_line = (safe_w / char_w).to_u64()
+    let cpl = if chars_per_line == 0 { 1 } else { chars_per_line }
+    let lines = (char_count + cpl - 1) / cpl
+    let capped_lines = if lines > 24 { 24 } else { lines }
+    capped_lines.to_f32() * line_h
+}
+
+priv fn collect_direct_children(dom: blue_blood.dom.tree.DomTree, parent_id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let p_ix = parent_id.to_u64()
+    if p_ix >= dom.nodes.len() {
+        return out
+    }
+    let cur = dom.nodes[p_ix].first_child
+    while cur != blue_blood.dom.tree.NO_NODE && cur.to_u64() < dom.nodes.len() {
+        out.push(cur)
+        cur = dom.nodes[cur.to_u64()].next_sibling
+    }
+    out
+}
+
+priv fn count_subtree_chars(dom: blue_blood.dom.tree.DomTree, root_id: u32) -> u64 {
+    let stack: Vec<u32> = [root_id]
+    let total: u64 = 0
+    let steps: u64 = 0
+    while !stack.is_empty() && steps < 256 {
+        let top = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        steps += 1
+        let ix = top.to_u64()
+        if ix >= dom.nodes.len() {
+            continue
+        }
+        let node = dom.nodes[ix]
+        if node.kind is .Text {
+            total += node.text.len()
+        } else {
+            let cur = node.first_child
+            while cur != blue_blood.dom.tree.NO_NODE && cur.to_u64() < dom.nodes.len() {
+                stack.push(cur)
+                cur = dom.nodes[cur.to_u64()].next_sibling
+            }
+        }
+    }
+    total
+}
+
+priv fn has_visible_block_children(
+    dom: blue_blood.dom.tree.DomTree,
+    styles: blue_blood.css.cascade.StyleTree,
+    kids: [u32],
+) -> bool {
+    for kid in kids {
+        let k_ix = kid.to_u64()
+        if k_ix >= dom.nodes.len() || k_ix >= styles.styles.len() {
+            continue
+        }
+        let st = styles.styles[k_ix]
+        if st.display is .None {
+            continue
+        }
+        if dom.nodes[k_ix].kind is .Element { .. } {
+            if st.display is .Block | .Flex {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn layout_node_bounded(
+    dom: blue_blood.dom.tree.DomTree,
+    styles: blue_blood.css.cascade.StyleTree,
+    node_id: u32,
+    x: f32,
+    y: f32,
+    avail_w: f32,
+    zoom: f32,
+    is_flex_item: bool,
+    depth: u32,
+    mut out: Vec<LayoutBox>,
+    mut flex_count: u64,
+) -> f32 {
+    if depth > 48 || out.len() >= MAX_LAYOUT_BOXES {
+        return 0.0
+    }
+    let ix = node_id.to_u64()
+    if ix >= dom.nodes.len() || ix >= styles.styles.len() {
+        return 0.0
+    }
+    let node = dom.nodes[ix]
+    let st = styles.styles[ix]
+    if st.display is .None {
+        return 0.0
+    }
+
+    let margin = st.margin_px * zoom
+    let pad = st.padding_px * zoom
+    let border = st.border_px * zoom
+    let gap = st.gap_px * zoom
+    let font_px = st.font_size_px * zoom
+
+    let bx = x + margin
+    let by = y + margin
+    let explicit_w = if st.width_px > 0.0 { st.width_px * zoom } else { avail_w - (margin * 2.0) }
+    let bw = if explicit_w < 24.0 { 24.0 } else if explicit_w > avail_w { avail_w } else { explicit_w }
+    let inner_x = bx + pad + border
+    let inner_y = by + pad + border
+    let inner_w_raw = bw - ((pad + border) * 2.0)
+    let inner_w = if inner_w_raw < 16.0 { 16.0 } else { inner_w_raw }
+
+    let is_link = (node.kind is .Element { tag: .A }) && !node.href.is_empty()
+
+    // Reserve slot now so parent paints BEFORE children (painter's algorithm).
+    let slot_idx = out.len()
+    out.push(LayoutBox {
+        node_id
+        rect: Rect { x: bx, y: by, w: bw, h: 0.0 }
+        content_rect: Rect { x: inner_x, y: inner_y, w: inner_w, h: 0.0 }
+        bg: st.bg
+        has_bg: st.has_bg
+        border_color: st.border_color
+        border_px: border
+        radius_px: st.radius_px * zoom
+        color: st.color
+        font_size_px: font_px
+        is_link
+        is_flex_item
+    })
+
+    let kids = collect_direct_children(dom, node_id)
+    let content_h: f32 = if node.kind is .Text {
+        estimate_text_height(node.text.len(), font_px, inner_w)
+    } else if st.display is .Flex {
+        flex_count += 1
+        // Collect visible element/text flex items.
+        let vis_kids: Vec<u32> = []
+        for kid in kids {
+            let k_ix = kid.to_u64()
+            if k_ix < styles.styles.len() && !(styles.styles[k_ix].display is .None) {
+                if (dom.nodes[k_ix].kind is .Element { .. }) || !dom.nodes[k_ix].text.trim().is_empty() {
+                    vis_kids.push(kid)
+                }
+            }
+        }
+        let item_count = vis_kids.len()
+        if item_count == 0 {
+            0.0
+        } else if st.flex_dir is .Row {
+            let total_gaps = if item_count > 1 { (item_count - 1).to_f32() * gap } else { 0.0 }
+            let col_w_raw = (inner_w - total_gaps) / item_count.to_f32()
+            let col_w = if col_w_raw < 24.0 { 24.0 } else { col_w_raw }
+            let max_h: f32 = 0.0
+            for k_i in 0..item_count {
+                let item_x = inner_x + k_i.to_f32() * (col_w + gap)
+                let h = layout_node_bounded(
+                    dom,
+                    styles,
+                    vis_kids[k_i],
+                    item_x,
+                    inner_y,
+                    col_w,
+                    zoom,
+                    true,
+                    depth + 1,
+                    mut out,
+                    mut flex_count,
+                )
+                if h > max_h {
+                    max_h = h
+                }
+            }
+            max_h
+        } else {
+            let cursor_y = inner_y
+            for k_i in 0..item_count {
+                let h = layout_node_bounded(
+                    dom,
+                    styles,
+                    vis_kids[k_i],
+                    inner_x,
+                    cursor_y,
+                    inner_w,
+                    zoom,
+                    true,
+                    depth + 1,
+                    mut out,
+                    mut flex_count,
+                )
+                cursor_y += h
+                if k_i + 1 < item_count && h > 0.0 {
+                    cursor_y += gap
+                }
+            }
+            cursor_y - inner_y
+        }
+    } else if has_visible_block_children(dom, styles, kids.view_of()) {
+        let cursor_y = inner_y
+        for kid in kids {
+            let h = layout_node_bounded(
+                dom,
+                styles,
+                kid,
+                inner_x,
+                cursor_y,
+                inner_w,
+                zoom,
+                false,
+                depth + 1,
+                mut out,
+                mut flex_count,
+            )
+            cursor_y += h
+        }
+        cursor_y - inner_y
+    } else {
+        // Leaf block (heading, paragraph, link, code block, hr): measure inline text height.
+        let chars = count_subtree_chars(dom, node_id)
+        if chars > 0 {
+            estimate_text_height(chars, font_px, inner_w)
+        } else if st.height_px > 0.0 {
+            st.height_px * zoom
+        } else {
+            0.0
+        }
+    }
+
+    let final_content_h = if st.height_px > 0.0 && (st.height_px * zoom) > content_h {
+        st.height_px * zoom
+    } else {
+        content_h
+    }
+    let total_box_h = final_content_h + ((pad + border) * 2.0)
+
+    out[slot_idx].content_rect.h = final_content_h
+    out[slot_idx].rect.h = total_box_h
+
+    if total_box_h <= 0.0 && !st.has_bg && border <= 0.0 {
+        0.0
+    } else {
+        total_box_h + (margin * 2.0)
+    }
+}
+
+priv fn find_body_or_root(dom: blue_blood.dom.tree.DomTree) -> u32 {
+    for i in 0..dom.nodes.len() {
+        if dom.nodes[i].kind is .Element { tag: .Body } {
+            return i.to_u32()
+        }
+    }
+    0
+}
+
+/// Solve Block + Flexbox layout boxes for `dom` and `styles` at `(viewport_w, zoom)`.
+pub fn compute_layout(
+    dom: blue_blood.dom.tree.DomTree,
+    styles: blue_blood.css.cascade.StyleTree,
+    viewport_w: f32,
+    zoom: f32,
+) -> LayoutTree {
+    if dom.nodes.is_empty() || styles.styles.is_empty() {
+        return LayoutTree.empty()
+    }
+    let z = clamp_zoom(zoom)
+    let safe_vw = if viewport_w < 160.0 { 160.0 } else { viewport_w }
+    let boxes: Vec<LayoutBox> = Vec.with_capacity<LayoutBox>(64)
+    let flex_containers: u64 = 0
+    let root_id = find_body_or_root(dom)
+    let total_h = layout_node_bounded(
+        dom,
+        styles,
+        root_id,
+        0.0,
+        0.0,
+        safe_vw,
+        z,
+        false,
+        0,
+        mut boxes,
+        mut flex_containers,
+    )
+    LayoutTree {
+        boxes
+        viewport_w: safe_vw
+        content_h: total_h
+        zoom: z
+        flex_containers
+    }
+}
+
+/// Reverse painter-order hit-test returning the topmost `DomTree` `node_id` at `(px, py)` (0 heap allocs).
+pub fn LayoutTree.hit_test(lt: LayoutTree, px: f32, py: f32) -> Option<u32> {
+    let n = lt.boxes.len()
+    loop (i: u64 = n) {
+        if i == 0 {
+            break .None
+        }
+        let b = lt.boxes[i - 1]
+        if b.rect.w > 0.0 && b.rect.h > 0.0 && b.rect.contains(px, py) {
+            break .Some(b.node_id)
+        }
+        continue(i - 1)
+    }
+}
+
+/// Hit-test `(px, py)` and walk DOM ancestors to return the clickable link URL if present.
+pub fn LayoutTree.hit_test_link(
+    lt: LayoutTree,
+    dom: blue_blood.dom.tree.DomTree,
+    px: f32,
+    py: f32,
+) -> Option<str> {
+    let .Some(cur) = lt.hit_test(px, py) else {
+        return .None
+    }
+    let guard: u64 = 0
+    while cur != blue_blood.dom.tree.NO_NODE && cur.to_u64() < dom.nodes.len() && guard < 64 {
+        let node = dom.nodes[cur.to_u64()]
+        if (node.kind is .Element { tag: .A }) && !node.href.is_empty() {
+            return .Some(node.href.clone())
+        }
+        cur = node.parent
+        guard += 1
+    }
+    .None
+}

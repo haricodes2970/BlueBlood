@@ -45,6 +45,7 @@ pub struct Tab {
     pub muted: bool
     pub loading: bool
     pub reader_mode: bool
+    pub zoom: f32
     pub shields_up: bool
     pub shields_blocked: u64
     pub reload_count: u64
@@ -53,6 +54,7 @@ pub struct Tab {
     pub page_buffer: str
     pub dom: blue_blood.dom.tree.DomTree
     pub styles: blue_blood.css.cascade.StyleTree
+    pub layout: blue_blood.layout.box_tree.LayoutTree
     pub doc_view: blue_blood.reader.speedreader.ExtractedDocument
 }
 
@@ -170,6 +172,7 @@ priv fn make_tab(id: u64, move resolved: blue_blood.url_util.ResolvedInput, cont
         muted: false
         loading: false
         reader_mode: false
+        zoom: 1.0
         shields_up: true
         shields_blocked: blocked_init
         reload_count: 0
@@ -178,13 +181,20 @@ priv fn make_tab(id: u64, move resolved: blue_blood.url_util.ResolvedInput, cont
         page_buffer: buf
         dom: move init_dom
         styles: blue_blood.css.cascade.StyleTree.empty()
+        layout: blue_blood.layout.box_tree.LayoutTree.empty()
         doc_view: move init_doc
     }
 }
 
-/// Approximate resident bytes owned by a single tab's strings, history entries, DOM, and computed styles.
+/// Approximate resident bytes owned by a single tab's strings, history, DOM, styles, and layout boxes.
 pub fn Tab.estimated_bytes(t: Tab) -> u64 {
-    let base: u64 = 128 + t.title.len() + t.url.len() + t.page_buffer.len() + t.dom.estimated_bytes() + t.styles.estimated_bytes()
+    let base: u64 = 128
+        + t.title.len()
+        + t.url.len()
+        + t.page_buffer.len()
+        + t.dom.estimated_bytes()
+        + t.styles.estimated_bytes()
+        + t.layout.estimated_bytes()
     let nav_bytes: u64 = 0
     for entry in t.nav_stack {
         nav_bytes += 48 + entry.url.len() + entry.title.len()
@@ -386,6 +396,7 @@ pub fn TabManager.reopen_closed(mut mgr: TabManager) -> bool {
         muted: false
         loading: false
         reader_mode: false
+        zoom: 1.0
         shields_up: last.shields_up
         shields_blocked: 0
         reload_count: 0
@@ -394,6 +405,7 @@ pub fn TabManager.reopen_closed(mut mgr: TabManager) -> bool {
         page_buffer: build_initial_buffer(snap)
         dom: move restored_dom
         styles: blue_blood.css.cascade.StyleTree.empty()
+        layout: blue_blood.layout.box_tree.LayoutTree.empty()
         doc_view: move restored_doc
     }
     mgr.tabs.push(move restored)
@@ -450,6 +462,7 @@ pub fn TabManager.navigate_active(mut mgr: TabManager, move resolved: blue_blood
     mgr.tabs[idx].page_buffer = buf
     mgr.tabs[idx].dom = move next_dom
     mgr.tabs[idx].styles.clear()
+    mgr.tabs[idx].layout.clear()
     mgr.tabs[idx].doc_view = move next_doc
 }
 
@@ -563,6 +576,7 @@ pub fn TabManager.discard_tab(mut mgr: TabManager, index: u64) -> bool {
     mgr.tabs[index].page_buffer = ""
     mgr.tabs[index].dom.clear()
     mgr.tabs[index].styles.clear()
+    mgr.tabs[index].layout.clear()
     mgr.tabs[index].doc_view = blue_blood.reader.speedreader.ExtractedDocument.empty()
     mgr.tabs[index].status = .Discarded
     true
@@ -576,6 +590,7 @@ pub fn TabManager.discard_all_background(mut mgr: TabManager) -> u64 {
             mgr.tabs[i].page_buffer = ""
             mgr.tabs[i].dom.clear()
             mgr.tabs[i].styles.clear()
+            mgr.tabs[i].layout.clear()
             mgr.tabs[i].doc_view = blue_blood.reader.speedreader.ExtractedDocument.empty()
             mgr.tabs[i].status = .Discarded
             slept += 1

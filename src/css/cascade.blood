@@ -275,14 +275,22 @@ priv fn sort_matches_by_specificity(mut hits: Vec<(u32, u32, u64)>) {
     }
 }
 
+/// Options passed to `resolve_styles` (avoids transposable boolean flag parameters).
+@derive(Copy, Eq, Show)
+pub struct CascadeOptions {
+    pub shields_up: bool = true
+    pub dark_mode: bool = true
+}
+
 /// Resolve `ComputedStyle` for every node in `dom` in one O(N) top-down pass with W3C cascade,
 /// inline `style=""` priority, and Brave Shields cosmetic ad-hiding.
 pub fn resolve_styles(
     dom: blue_blood.dom.tree.DomTree,
     sheet: blue_blood.css.parser.Stylesheet,
-    shields_up: bool,
-    dark_mode: bool,
+    opts: CascadeOptions,
 ) -> StyleTree {
+    let shields_up = opts.shields_up
+    let dark_mode = opts.dark_mode
     let n = dom.nodes.len()
     if n == 0 {
         return StyleTree.empty()

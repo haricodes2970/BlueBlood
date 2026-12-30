@@ -118,12 +118,21 @@ priv fn maybe_dispatch_live_fetch(
                 let resolved_st = blue_blood.css.cascade.resolve_styles(
                     parsed_dom,
                     sheet,
-                    s.tabs.tabs[idx].shields_up,
-                    s.dark_mode,
+                    blue_blood.css.cascade.CascadeOptions {
+                        shields_up: s.tabs.tabs[idx].shields_up
+                        dark_mode: s.dark_mode
+                    },
+                )
+                let laid_out = blue_blood.layout.box_tree.compute_layout(
+                    parsed_dom,
+                    resolved_st,
+                    960.0,
+                    s.tabs.tabs[idx].zoom,
                 )
                 let extracted = blue_blood.reader.speedreader.extract_document(parsed_dom, s.tabs.tabs[idx].reader_mode)
                 s.tabs.tabs[idx].dom = move parsed_dom
                 s.tabs.tabs[idx].styles = move resolved_st
+                s.tabs.tabs[idx].layout = move laid_out
                 s.tabs.tabs[idx].doc_view = move extracted
             }
             s.tabs.tabs[idx].page_buffer = "[HTTP ${hit.status} | TinyLFU Cache HIT | ${hit.kind.label()} | ${hit.raw_byte_len} B]"
@@ -211,16 +220,25 @@ priv fn apply_fetch_success(
             let resolved_st = blue_blood.css.cascade.resolve_styles(
                 parsed_dom,
                 sheet,
-                s.tabs.tabs[i].shields_up,
-                s.dark_mode,
+                blue_blood.css.cascade.CascadeOptions {
+                    shields_up: s.tabs.tabs[i].shields_up
+                    dark_mode: s.dark_mode
+                },
             )
             let hidden_ads = resolved_st.cosmetic_hidden_count
             if s.tabs.tabs[i].shields_up && hidden_ads > 0 {
                 s.tabs.tabs[i].shields_blocked += hidden_ads
             }
+            let laid_out = blue_blood.layout.box_tree.compute_layout(
+                parsed_dom,
+                resolved_st,
+                960.0,
+                s.tabs.tabs[i].zoom,
+            )
             let extracted = blue_blood.reader.speedreader.extract_document(parsed_dom, s.tabs.tabs[i].reader_mode)
             s.tabs.tabs[i].dom = move parsed_dom
             s.tabs.tabs[i].styles = move resolved_st
+            s.tabs.tabs[i].layout = move laid_out
             s.tabs.tabs[i].doc_view = move extracted
         } else {
             if title_hint is .Some(extracted_title) {
@@ -228,6 +246,7 @@ priv fn apply_fetch_success(
             }
             s.tabs.tabs[i].dom.clear()
             s.tabs.tabs[i].styles.clear()
+            s.tabs.tabs[i].layout.clear()
             s.tabs.tabs[i].doc_view = blue_blood.reader.speedreader.ExtractedDocument.empty()
         }
         s.tabs.tabs[i].page_buffer = "[HTTP $status | ${kind.label()} | Encoding: $encoding_used | $raw_len B]\n$preview_text"

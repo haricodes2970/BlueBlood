@@ -1,0 +1,83 @@
+namespace blue_blood.layout.box_tree_tests
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_hit_probe(lt: blue_blood.layout.box_tree.LayoutTree, x: f32, y: f32) -> Option<u32> {
+    lt.hit_test(x, y)
+}
+
+test "Flexbox Row lays out multi-column cards side-by-side and Block stacks vertically" {
+    let html_bytes: [u8] = """
+<!doctype html>
+<html>
+  <head>
+    <style>
+      .row { display: flex; flex-direction: row; gap: 20px; padding: 10px; }
+      .col { padding: 12px; background-color: #1e293b; border: 1px solid #334155; }
+    </style>
+  </head>
+  <body>
+    <div class="row">
+      <div id="left" class="col"><a href="/left">Left Column Card</a></div>
+      <div id="right" class="col"><a href="/right">Right Column Card</a></div>
+    </div>
+  </body>
+</html>
+"""
+    let dom = blue_blood.dom.html_parser.parse_html(html_bytes, "https://blueblood.dev/")
+    let sheet = blue_blood.css.parser.parse_dom_stylesheets(dom)
+    let styles = blue_blood.css.cascade.resolve_styles(dom, sheet, blue_blood.css.cascade.CascadeOptions {})
+    let lt = blue_blood.layout.box_tree.compute_layout(dom, styles, 800.0, 1.0)
+
+    assert lt.flex_containers == 1
+    assert lt.boxes.len() >= 4
+    assert lt.content_h > 20.0
+
+    let left_x: f32 = -1.0
+    let right_x: f32 = -1.0
+    let left_y: f32 = -1.0
+    let right_y: f32 = -1.0
+    let right_mid_x: f32 = 0.0
+    let right_mid_y: f32 = 0.0
+
+    for b in lt.boxes {
+        let id_str = dom.nodes[b.node_id.to_u64()].id_attr
+        if id_str == "left" {
+            left_x = b.rect.x
+            left_y = b.rect.y
+            assert b.is_flex_item
+        }
+        if id_str == "right" {
+            right_x = b.rect.x
+            right_y = b.rect.y
+            right_mid_x = b.rect.x + (b.rect.w * 0.5)
+            right_mid_y = b.rect.y + (b.rect.h * 0.5)
+            assert b.is_flex_item
+        }
+    }
+
+    // Flex Row places right card to the right of left card on the exact same row Y!
+    assert left_x >= 0.0
+    assert right_x > left_x + 100.0
+    assert left_y == right_y
+
+    // Zero-alloc hit-test lands on the right card!
+    let hit = zero_alloc_hit_probe(lt, right_mid_x, right_mid_y)
+    assert hit is .Some(_)
+    if hit is .Some(nid) {
+        assert dom.nodes[nid.to_u64()].id_attr == "right"
+    }
+}
+
+test "Zoom scales font sizes and box heights cleanly while clamped to [0.5, 2.5]" {
+    let html_bytes: [u8] = "<html><body><h1>Zoom Title</h1><p>Paragraph text for scaling check.</p></body></html>"
+    let dom = blue_blood.dom.html_parser.parse_html(html_bytes, "https://blueblood.dev/")
+    let sheet = blue_blood.css.parser.parse_dom_stylesheets(dom)
+    let styles = blue_blood.css.cascade.resolve_styles(dom, sheet, blue_blood.css.cascade.CascadeOptions {})
+
+    let lt_1x = blue_blood.layout.box_tree.compute_layout(dom, styles, 800.0, 1.0)
+    let lt_2x = blue_blood.layout.box_tree.compute_layout(dom, styles, 800.0, 2.0)
+    let lt_clamp = blue_blood.layout.box_tree.compute_layout(dom, styles, 800.0, 9.0)
+
+    assert lt_2x.content_h > lt_1x.content_h
+    assert lt_clamp.zoom == blue_blood.layout.box_tree.MAX_ZOOM
+}

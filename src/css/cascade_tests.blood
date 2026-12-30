@@ -20,7 +20,7 @@ test "W3C cascade specificity, inheritance, and inline style priority resolve ac
 """
     let dom = blue_blood.dom.html_parser.parse_html(html_bytes, "https://blueblood.dev/")
     let sheet = blue_blood.css.parser.parse_dom_stylesheets(dom)
-    let st_tree = blue_blood.css.cascade.resolve_styles(dom, sheet, true, true)
+    let st_tree = blue_blood.css.cascade.resolve_styles(dom, sheet, blue_blood.css.cascade.CascadeOptions { shields_up: true, dark_mode: true })
     assert st_tree.styles.len() == dom.node_count()
     assert st_tree.rule_count == 4
 
@@ -70,7 +70,7 @@ test "Brave Shields cosmetic filter hides ad-banner subtrees when Shields UP and
     let dom = blue_blood.dom.html_parser.parse_html(html_bytes, "https://news.example/")
     let sheet = blue_blood.css.parser.parse_dom_stylesheets(dom)
 
-    let shields_on = blue_blood.css.cascade.resolve_styles(dom, sheet, true, true)
+    let shields_on = blue_blood.css.cascade.resolve_styles(dom, sheet, blue_blood.css.cascade.CascadeOptions { shields_up: true, dark_mode: true })
     assert shields_on.cosmetic_hidden_count == 1
     let saw_hidden_child: bool = false
     for i in 0..dom.nodes.len() {
@@ -82,6 +82,6 @@ test "Brave Shields cosmetic filter hides ad-banner subtrees when Shields UP and
     }
     assert saw_hidden_child
 
-    let shields_off = blue_blood.css.cascade.resolve_styles(dom, sheet, false, true)
+    let shields_off = blue_blood.css.cascade.resolve_styles(dom, sheet, blue_blood.css.cascade.CascadeOptions { shields_up: false, dark_mode: true })
     assert shields_off.cosmetic_hidden_count == 0
 }
