@@ -186,7 +186,8 @@ priv fn draw_shields_page(
         v.col("shields_list", ui.Box { gap: 8.0 }) { mut v =>
             v.label("1. Pre-Socket Filter Gate (Sub-phase 2.4): Bloom Sketch + Radix Trie blocks trackers before DNS/TLS connect.")
             v.label("2. URL Query Sanitizer & De-AMP (Active): Strips utm_*, fbclid, gclid, mc_eid, msclkid & unwinds AMP wrappers.")
-            v.label("3. HTTPS-First Upgrader (Active): Policy=${if https_up.enabled { \"ON\" } else { \"OFF\" }} | Host Exceptions=${https_up.exceptions.len()}")
+            let pol = if https_up.enabled { "ON" } else { "OFF" }
+            v.label("3. HTTPS-First Upgrader (Active): Policy=$pol | Host Exceptions=${https_up.exceptions.len()}")
             v.label("4. Container Partitioning (Active): Personal, Work, and Private (MemFs) tab isolation.")
             v.row("shields_actions_row", ui.Box { gap: 8.0 }) { mut v =>
                 ui.kit.button(
