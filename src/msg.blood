@@ -80,6 +80,13 @@ pub enum Msg {
     ToggleDevTools
     SelectDevToolsTab { tab: blue_blood.devtools.inspector.DevToolsTab }
     OpenViewSource
+    ToggleSiteInfoPopover
+    OpenTabContextMenu { index: u64 }
+    CloseAllOverlays
+    PickAutocomplete { url: str }
+    FocusOmnibox
+    ToggleFullscreen
+    DismissToast
     FindQueryEdited { text: str }
     FindNext
     FindPrev

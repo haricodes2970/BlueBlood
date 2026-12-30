@@ -1,0 +1,214 @@
+namespace blue_blood.theme.icons
+
+const PI: f32 = 3.14159265
+
+/// Crisp GPU vector icon identifiers drawn via `ui.canvas` (zero ASCII `<`/`>`/`x` or emoji).
+@derive(Copy, Eq, Show)
+pub enum IconGlyph {
+    Back
+    Forward
+    Reload
+    Home
+    Lock
+    Unlock
+    Shield
+    Star
+    StarFilled
+    Split
+    Panel
+    Search
+    Plus
+    Close
+    Reader
+    Download
+    Sun
+    Moon
+    Globe
+    Sleep
+    Spark
+}
+
+/// Draw `glyph` centered inside a `(size x size)` `ui.canvas.Ctx` using clean geometric strokes.
+pub fn draw_icon(mut ctx: ui.canvas.Ctx, glyph: IconGlyph, size: f32, ink: ui.Color) {
+    let s = size
+    let cx = s * 0.5
+    let cy = s * 0.5
+    let sw = if s >= 20.0 { 1.8 } else { 1.5 }
+    let st = ui.canvas.StrokeStyle { width: sw, ink }
+
+    match glyph {
+        .Back => {
+            ctx.line(ui.canvas.Pt { x: s * 0.64, y: s * 0.24 }, ui.canvas.Pt { x: s * 0.34, y: cy }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.34, y: cy }, ui.canvas.Pt { x: s * 0.64, y: s * 0.76 }, st)
+        }
+        .Forward => {
+            ctx.line(ui.canvas.Pt { x: s * 0.36, y: s * 0.24 }, ui.canvas.Pt { x: s * 0.66, y: cy }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.66, y: cy }, ui.canvas.Pt { x: s * 0.36, y: s * 0.76 }, st)
+        }
+        .Reload => {
+            ctx.arc(ui.canvas.Pt { x: cx, y: cy }, s * 0.28, -0.5, 4.5, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.66, y: s * 0.20 }, ui.canvas.Pt { x: s * 0.78, y: s * 0.34 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.78, y: s * 0.34 }, ui.canvas.Pt { x: s * 0.62, y: s * 0.37 }, st)
+        }
+        .Home => {
+            ctx.line(ui.canvas.Pt { x: s * 0.20, y: s * 0.48 }, ui.canvas.Pt { x: cx, y: s * 0.20 }, st)
+            ctx.line(ui.canvas.Pt { x: cx, y: s * 0.20 }, ui.canvas.Pt { x: s * 0.80, y: s * 0.48 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.28, y: s * 0.45 }, ui.canvas.Pt { x: s * 0.28, y: s * 0.78 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.72, y: s * 0.45 }, ui.canvas.Pt { x: s * 0.72, y: s * 0.78 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.28, y: s * 0.78 }, ui.canvas.Pt { x: s * 0.72, y: s * 0.78 }, st)
+        }
+        .Lock => {
+            ctx.arc(ui.canvas.Pt { x: cx, y: s * 0.42 }, s * 0.16, PI, PI * 2.0, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.26, y: s * 0.46 }, ui.canvas.Pt { x: s * 0.74, y: s * 0.46 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.74, y: s * 0.46 }, ui.canvas.Pt { x: s * 0.74, y: s * 0.80 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.74, y: s * 0.80 }, ui.canvas.Pt { x: s * 0.26, y: s * 0.80 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.26, y: s * 0.80 }, ui.canvas.Pt { x: s * 0.26, y: s * 0.46 }, st)
+        }
+        .Unlock => {
+            ctx.arc(ui.canvas.Pt { x: cx, y: s * 0.40 }, s * 0.16, PI, PI * 1.75, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.26, y: s * 0.48 }, ui.canvas.Pt { x: s * 0.74, y: s * 0.48 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.74, y: s * 0.48 }, ui.canvas.Pt { x: s * 0.74, y: s * 0.80 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.74, y: s * 0.80 }, ui.canvas.Pt { x: s * 0.26, y: s * 0.80 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.26, y: s * 0.80 }, ui.canvas.Pt { x: s * 0.26, y: s * 0.48 }, st)
+        }
+        .Shield => {
+            let p0 = ui.canvas.Pt { x: cx, y: s * 0.16 }
+            let p1 = ui.canvas.Pt { x: s * 0.78, y: s * 0.28 }
+            let p2 = ui.canvas.Pt { x: s * 0.74, y: s * 0.60 }
+            let p3 = ui.canvas.Pt { x: cx, y: s * 0.84 }
+            let p4 = ui.canvas.Pt { x: s * 0.26, y: s * 0.60 }
+            let p5 = ui.canvas.Pt { x: s * 0.22, y: s * 0.28 }
+            ctx.line(p0, p1, st)
+            ctx.line(p1, p2, st)
+            ctx.line(p2, p3, st)
+            ctx.line(p3, p4, st)
+            ctx.line(p4, p5, st)
+            ctx.line(p5, p0, st)
+            ctx.line(ui.canvas.Pt { x: cx, y: s * 0.24 }, ui.canvas.Pt { x: cx, y: s * 0.74 }, st)
+        }
+        .Star => {
+            let t0 = ui.canvas.Pt { x: cx, y: s * 0.18 }
+            let t1 = ui.canvas.Pt { x: s * 0.60, y: s * 0.40 }
+            let t2 = ui.canvas.Pt { x: s * 0.82, y: s * 0.42 }
+            let t3 = ui.canvas.Pt { x: s * 0.65, y: s * 0.58 }
+            let t4 = ui.canvas.Pt { x: s * 0.70, y: s * 0.82 }
+            let t5 = ui.canvas.Pt { x: cx, y: s * 0.68 }
+            let t6 = ui.canvas.Pt { x: s * 0.30, y: s * 0.82 }
+            let t7 = ui.canvas.Pt { x: s * 0.35, y: s * 0.58 }
+            let t8 = ui.canvas.Pt { x: s * 0.18, y: s * 0.42 }
+            let t9 = ui.canvas.Pt { x: s * 0.40, y: s * 0.40 }
+            ctx.line(t0, t1, st)
+            ctx.line(t1, t2, st)
+            ctx.line(t2, t3, st)
+            ctx.line(t3, t4, st)
+            ctx.line(t4, t5, st)
+            ctx.line(t5, t6, st)
+            ctx.line(t6, t7, st)
+            ctx.line(t7, t8, st)
+            ctx.line(t8, t9, st)
+            ctx.line(t9, t0, st)
+        }
+        .StarFilled => {
+            let ctr = ui.canvas.Pt { x: cx, y: s * 0.52 }
+            let t0 = ui.canvas.Pt { x: cx, y: s * 0.18 }
+            let t2 = ui.canvas.Pt { x: s * 0.82, y: s * 0.42 }
+            let t4 = ui.canvas.Pt { x: s * 0.70, y: s * 0.82 }
+            let t6 = ui.canvas.Pt { x: s * 0.30, y: s * 0.82 }
+            let t8 = ui.canvas.Pt { x: s * 0.18, y: s * 0.42 }
+            ctx.tri_solid(t0, t4, ctr, ink, 0u32)
+            ctx.tri_solid(t0, ctr, t6, ink, 0u32)
+            ctx.tri_solid(t8, t2, ctr, ink, 0u32)
+            ctx.tri_solid(t8, ctr, t4, ink, 0u32)
+            ctx.tri_solid(t2, t6, ctr, ink, 0u32)
+        }
+        .Split => {
+            ctx.line(ui.canvas.Pt { x: s * 0.18, y: s * 0.24 }, ui.canvas.Pt { x: s * 0.82, y: s * 0.24 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.82, y: s * 0.24 }, ui.canvas.Pt { x: s * 0.82, y: s * 0.76 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.82, y: s * 0.76 }, ui.canvas.Pt { x: s * 0.18, y: s * 0.76 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.18, y: s * 0.76 }, ui.canvas.Pt { x: s * 0.18, y: s * 0.24 }, st)
+            ctx.line(ui.canvas.Pt { x: cx, y: s * 0.24 }, ui.canvas.Pt { x: cx, y: s * 0.76 }, st)
+        }
+        .Panel => {
+            ctx.line(ui.canvas.Pt { x: s * 0.18, y: s * 0.24 }, ui.canvas.Pt { x: s * 0.82, y: s * 0.24 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.82, y: s * 0.24 }, ui.canvas.Pt { x: s * 0.82, y: s * 0.76 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.82, y: s * 0.76 }, ui.canvas.Pt { x: s * 0.18, y: s * 0.76 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.18, y: s * 0.76 }, ui.canvas.Pt { x: s * 0.18, y: s * 0.24 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.62, y: s * 0.24 }, ui.canvas.Pt { x: s * 0.62, y: s * 0.76 }, st)
+        }
+        .Search => {
+            ctx.arc(ui.canvas.Pt { x: s * 0.44, y: s * 0.44 }, s * 0.22, 0.0, PI * 2.0, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.60, y: s * 0.60 }, ui.canvas.Pt { x: s * 0.80, y: s * 0.80 }, st)
+        }
+        .Plus => {
+            ctx.line(ui.canvas.Pt { x: cx, y: s * 0.24 }, ui.canvas.Pt { x: cx, y: s * 0.76 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.24, y: cy }, ui.canvas.Pt { x: s * 0.76, y: cy }, st)
+        }
+        .Close => {
+            ctx.line(ui.canvas.Pt { x: s * 0.28, y: s * 0.28 }, ui.canvas.Pt { x: s * 0.72, y: s * 0.72 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.72, y: s * 0.28 }, ui.canvas.Pt { x: s * 0.28, y: s * 0.72 }, st)
+        }
+        .Reader => {
+            ctx.line(ui.canvas.Pt { x: s * 0.22, y: s * 0.28 }, ui.canvas.Pt { x: s * 0.78, y: s * 0.28 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.22, y: s * 0.48 }, ui.canvas.Pt { x: s * 0.78, y: s * 0.48 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.22, y: s * 0.68 }, ui.canvas.Pt { x: s * 0.60, y: s * 0.68 }, st)
+        }
+        .Download => {
+            ctx.line(ui.canvas.Pt { x: cx, y: s * 0.20 }, ui.canvas.Pt { x: cx, y: s * 0.64 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.34, y: s * 0.48 }, ui.canvas.Pt { x: cx, y: s * 0.66 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.66, y: s * 0.48 }, ui.canvas.Pt { x: cx, y: s * 0.66 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.24, y: s * 0.78 }, ui.canvas.Pt { x: s * 0.76, y: s * 0.78 }, st)
+        }
+        .Sun => {
+            ctx.arc(ui.canvas.Pt { x: cx, y: cy }, s * 0.18, 0.0, PI * 2.0, st)
+            ctx.line(ui.canvas.Pt { x: cx, y: s * 0.14 }, ui.canvas.Pt { x: cx, y: s * 0.23 }, st)
+            ctx.line(ui.canvas.Pt { x: cx, y: s * 0.77 }, ui.canvas.Pt { x: cx, y: s * 0.86 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.14, y: cy }, ui.canvas.Pt { x: s * 0.23, y: cy }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.77, y: cy }, ui.canvas.Pt { x: s * 0.86, y: cy }, st)
+        }
+        .Moon => {
+            ctx.arc(ui.canvas.Pt { x: cx, y: cy }, s * 0.26, 0.6, 5.2, st)
+            ctx.arc(ui.canvas.Pt { x: cx + s * 0.10, y: cy - s * 0.06 }, s * 0.18, 1.0, 4.4, st)
+        }
+        .Globe => {
+            ctx.arc(ui.canvas.Pt { x: cx, y: cy }, s * 0.30, 0.0, PI * 2.0, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.20, y: cy }, ui.canvas.Pt { x: s * 0.80, y: cy }, st)
+            ctx.line(ui.canvas.Pt { x: cx, y: s * 0.20 }, ui.canvas.Pt { x: cx, y: s * 0.80 }, st)
+        }
+        .Sleep => {
+            ctx.line(ui.canvas.Pt { x: s * 0.28, y: s * 0.32 }, ui.canvas.Pt { x: s * 0.72, y: s * 0.32 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.72, y: s * 0.32 }, ui.canvas.Pt { x: s * 0.28, y: s * 0.70 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.28, y: s * 0.70 }, ui.canvas.Pt { x: s * 0.72, y: s * 0.70 }, st)
+        }
+        .Spark => {
+            ctx.line(ui.canvas.Pt { x: cx, y: s * 0.18 }, ui.canvas.Pt { x: cx, y: s * 0.82 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.18, y: cy }, ui.canvas.Pt { x: s * 0.82, y: cy }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.30, y: s * 0.30 }, ui.canvas.Pt { x: s * 0.70, y: s * 0.70 }, st)
+            ctx.line(ui.canvas.Pt { x: s * 0.70, y: s * 0.30 }, ui.canvas.Pt { x: s * 0.30, y: s * 0.70 }, st)
+        }
+    }
+}
+
+/// Render a circular hover-interactive vector icon button (`ui.canvas` + `v.on_click`).
+pub fn icon_button(
+    mut v: ui.View<blue_blood.msg.Msg>,
+    key: str,
+    glyph: IconGlyph,
+    box_pt: f32,
+    ink: ui.Color,
+    style: ui.StyleId,
+    move msg: blue_blood.msg.Msg,
+) {
+    v.row(key, ui.Box {
+        style
+        w: .Fixed { pt: box_pt }
+        h: .Fixed { pt: box_pt }
+        align: .Center
+        justify: .Center
+    }) { mut v =>
+        let ico_sz = box_pt * 0.62
+        v.canvas_static("${key}_g", ui.Size { w: ico_sz, h: ico_sz }) { mut ctx =>
+            draw_icon(mut ctx, glyph, ico_sz, ink)
+        }
+    }
+    v.on_click(move msg)
+}

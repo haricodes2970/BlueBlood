@@ -1,0 +1,31 @@
+namespace blue_blood.theme.theme_tests
+
+test "BBB vector logo renders cleanly at 24pt, 44pt, and 76pt with zero dropped GPU primitives" {
+    let sizes: [f32; 3] = [24.0, 44.0, 76.0]
+    for sz in sizes {
+        let ctx_dark = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, sz, sz), 0u64)
+        blue_blood.theme.logo.draw_bbb_logo(mut ctx_dark, sz, true)
+        assert ctx_dark.dropped() == 0
+
+        let ctx_light = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, sz, sz), 0u64)
+        blue_blood.theme.logo.draw_bbb_logo(mut ctx_light, sz, false)
+        assert ctx_light.dropped() == 0
+    }
+}
+
+test "all 21 Warm Blue vector icons draw with zero dropped primitives" {
+    let p_dark = blue_blood.theme.tokens.ThemePalette.of(true)
+    let p_light = blue_blood.theme.tokens.ThemePalette.of(false)
+    assert p_dark.dark && !p_light.dark
+
+    let glyphs: [blue_blood.theme.icons.IconGlyph; 21] = [
+        .Back, .Forward, .Reload, .Home, .Lock, .Unlock, .Shield,
+        .Star, .StarFilled, .Split, .Panel, .Search, .Plus, .Close,
+        .Reader, .Download, .Sun, .Moon, .Globe, .Sleep, .Spark,
+    ]
+    for g in glyphs {
+        let ctx = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 20.0, 20.0), 0u64)
+        blue_blood.theme.icons.draw_icon(mut ctx, g, 20.0, p_dark.text_primary)
+        assert ctx.dropped() == 0
+    }
+}

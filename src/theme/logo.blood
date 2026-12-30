@@ -1,0 +1,125 @@
+namespace blue_blood.theme.logo
+
+const HALF_PI: f32 = 1.5707963
+
+priv fn draw_b_glyph(
+    mut ctx: ui.canvas.Ctx,
+    left_x: f32,
+    top_y: f32,
+    h: f32,
+    w: f32,
+    stroke_w: f32,
+    ink: ui.Color,
+) {
+    let st = ui.canvas.StrokeStyle { width: stroke_w, ink }
+    let mid_y = top_y + (h * 0.48)
+    let bot_y = top_y + h
+    let top_r = (mid_y - top_y) * 0.5
+    let bot_r = (bot_y - mid_y) * 0.5
+    let top_flat = w - top_r
+    let bot_flat = (w * 1.08) - bot_r
+
+    // Vertical spine.
+    ctx.line(ui.canvas.Pt { x: left_x, y: top_y }, ui.canvas.Pt { x: left_x, y: bot_y }, st)
+    // Top bowl: horizontal bars + right semicircular arc.
+    ctx.line(ui.canvas.Pt { x: left_x, y: top_y }, ui.canvas.Pt { x: left_x + top_flat, y: top_y }, st)
+    ctx.line(ui.canvas.Pt { x: left_x, y: mid_y }, ui.canvas.Pt { x: left_x + top_flat, y: mid_y }, st)
+    ctx.arc(
+        ui.canvas.Pt { x: left_x + top_flat, y: top_y + top_r },
+        top_r,
+        -HALF_PI,
+        HALF_PI,
+        st,
+    )
+    // Bottom bowl: slightly fuller horizontal bar + right semicircular arc.
+    ctx.line(ui.canvas.Pt { x: left_x, y: mid_y }, ui.canvas.Pt { x: left_x + bot_flat, y: mid_y }, st)
+    ctx.line(ui.canvas.Pt { x: left_x, y: bot_y }, ui.canvas.Pt { x: left_x + bot_flat, y: bot_y }, st)
+    ctx.arc(
+        ui.canvas.Pt { x: left_x + bot_flat, y: mid_y + bot_r },
+        bot_r,
+        -HALF_PI,
+        HALF_PI,
+        st,
+    )
+}
+
+/// Draw the BlueBlood Browser "BBB" (monumental central B flanked by two nested small B wings)
+/// inside a faceted Warm Sapphire shield crest directly on GPU `ui.canvas.Ctx`.
+pub fn draw_bbb_logo(mut ctx: ui.canvas.Ctx, size: f32, dark: bool) {
+    if size <= 4.0 {
+        return
+    }
+    let s = size
+    let cx = s * 0.5
+    let cy = s * 0.52
+
+    // Faceted Warm Sapphire shield / crest polygon (upper cerulean highlight + lower deep sapphire).
+    let top_mid = ui.canvas.Pt { x: cx, y: s * 0.05 }
+    let top_l = ui.canvas.Pt { x: s * 0.12, y: s * 0.22 }
+    let top_r = ui.canvas.Pt { x: s * 0.88, y: s * 0.22 }
+    let mid_l = ui.canvas.Pt { x: s * 0.14, y: s * 0.60 }
+    let mid_r = ui.canvas.Pt { x: s * 0.86, y: s * 0.60 }
+    let bot_tip = ui.canvas.Pt { x: cx, y: s * 0.95 }
+    let center = ui.canvas.Pt { x: cx, y: cy }
+
+    let c_top_l = if dark { ui.Color.srgb(88, 166, 255, 1.0) } else { ui.Color.srgb(72, 148, 245, 1.0) }
+    let c_top_r = if dark { ui.Color.srgb(59, 130, 246, 1.0) } else { ui.Color.srgb(48, 118, 224, 1.0) }
+    let c_mid_l = if dark { ui.Color.srgb(37, 99, 214, 1.0) } else { ui.Color.srgb(32, 92, 198, 1.0) }
+    let c_mid_r = if dark { ui.Color.srgb(26, 76, 172, 1.0) } else { ui.Color.srgb(22, 70, 158, 1.0) }
+    let c_bot = if dark { ui.Color.srgb(20, 58, 138, 1.0) } else { ui.Color.srgb(18, 56, 134, 1.0) }
+
+    // 6 crystal-clean facets (only 6 GPU triangles).
+    ctx.tri_solid(top_mid, top_r, center, c_top_r, 0u32)
+    ctx.tri_solid(top_mid, center, top_l, c_top_l, 0u32)
+    ctx.tri_solid(top_l, center, mid_l, c_mid_l, 0u32)
+    ctx.tri_solid(top_r, mid_r, center, c_mid_r, 0u32)
+    ctx.tri_solid(mid_l, center, bot_tip, c_bot, 0u32)
+    ctx.tri_solid(center, mid_r, bot_tip, c_mid_r, 0u32)
+
+    // Luminous warm sky-blue crest rim.
+    let rim_w = if s >= 48.0 { 1.6 } else { 1.1 }
+    let rim_st = ui.canvas.StrokeStyle {
+        width: rim_w
+        ink: ui.Color.srgb(186, 224, 255, 0.72)
+    }
+    ctx.line(top_mid, top_r, rim_st)
+    ctx.line(top_r, mid_r, rim_st)
+    ctx.line(mid_r, bot_tip, rim_st)
+    ctx.line(bot_tip, mid_l, rim_st)
+    ctx.line(mid_l, top_l, rim_st)
+    ctx.line(top_l, top_mid, rim_st)
+
+    // Monumental center "B" + two flanking smaller "B" wings (b B b = BBB BlueBlood Browser).
+    let main_sw = if s >= 56.0 { 3.2 } else if s >= 34.0 { 2.2 } else { 1.6 }
+    let wing_sw = if s >= 56.0 { 1.9 } else if s >= 34.0 { 1.4 } else { 1.0 }
+    let ivory = ui.Color.srgb(248, 250, 255, 1.0)
+    let soft_sky = ui.Color.srgb(191, 226, 255, 0.92)
+
+    // Left small B wing
+    draw_b_glyph(mut ctx, s * 0.21, s * 0.36, s * 0.26, s * 0.13, wing_sw, soft_sky)
+    // Right small B wing
+    draw_b_glyph(mut ctx, s * 0.67, s * 0.36, s * 0.26, s * 0.13, wing_sw, soft_sky)
+    // Hero center B
+    draw_b_glyph(mut ctx, s * 0.39, s * 0.25, s * 0.46, s * 0.22, main_sw, ivory)
+}
+
+/// Render a clickable BBB logo crest widget inside `ui.View`.
+pub fn draw_bbb_button(
+    mut v: ui.View<blue_blood.msg.Msg>,
+    key: str,
+    size: f32,
+    dark: bool,
+    move msg: blue_blood.msg.Msg,
+) {
+    let p = blue_blood.theme.tokens.ThemePalette.of(dark)
+    let st = v.style(ui.Style {
+        corners: .Rounded
+        radius: 8.0
+        hover_bg: .Some(p.hover_bg)
+        pressed_bg: .Some(p.pressed_bg)
+    })
+    v.canvas_static_styled(key, ui.Size { w: size, h: size }, st) { mut ctx =>
+        draw_bbb_logo(mut ctx, size, dark)
+    }
+    v.on_click(move msg)
+}

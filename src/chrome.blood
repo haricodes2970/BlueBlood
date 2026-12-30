@@ -1,0 +1,654 @@
+namespace blue_blood.chrome
+
+priv fn clip_tab_title(title: str, max_len: u64) -> str {
+    if title.len() <= max_len {
+        title.clone()
+    } else {
+        "${title[0..max_len]}..."
+    }
+}
+
+/// Bind all BlueBlood Browser native keyboard shortcuts (including Ctrl+L, F11, Ctrl+Space).
+pub fn bind_global_shortcuts(mut v: ui.View<blue_blood.msg.Msg>) {
+    v.key(.Enter, ui.Mods {}, .SubmitOmnibox)
+    v.key(.Char { ch: 'l' }, ui.Mods { ctrl: true }, .FocusOmnibox)
+    v.key(.Char { ch: 't' }, ui.Mods { ctrl: true }, .NewTab)
+    v.key(.Char { ch: 't' }, ui.Mods { ctrl: true, shift: true }, .ReopenClosedTab)
+    v.key(.Char { ch: 'w' }, ui.Mods { ctrl: true }, .CloseActiveTab)
+    v.key(.Char { ch: 'r' }, ui.Mods { ctrl: true }, .ReloadActive)
+    v.key(.Char { ch: 'd' }, ui.Mods { ctrl: true }, .ToggleBookmarkActive)
+    v.key(.Char { ch: 'b' }, ui.Mods { ctrl: true }, .ToggleBookmarkBar)
+    v.key(.Char { ch: 'f' }, ui.Mods { ctrl: true }, .ToggleFindBar)
+    v.key(.Char { ch: ' ' }, ui.Mods { ctrl: true }, .ToggleCommander)
+    v.key(.Char { ch: 'k' }, ui.Mods { ctrl: true }, .ToggleCommander)
+    v.key(.Char { ch: 's' }, ui.Mods { ctrl: true, shift: true }, .ToggleSplitView)
+    v.key(.Char { ch: 'p' }, ui.Mods { ctrl: true, shift: true }, .ToggleSidePanel)
+    v.key(.Char { ch: 'i' }, ui.Mods { ctrl: true, shift: true }, .ToggleDevTools)
+    v.key(.Char { ch: 'u' }, ui.Mods { ctrl: true }, .OpenViewSource)
+    v.key(.Char { ch: '=' }, ui.Mods { ctrl: true }, .ZoomIn)
+    v.key(.Char { ch: '+' }, ui.Mods { ctrl: true }, .ZoomIn)
+    v.key(.Char { ch: '-' }, ui.Mods { ctrl: true }, .ZoomOut)
+    v.key(.Char { ch: '0' }, ui.Mods { ctrl: true }, .ZoomReset)
+    v.key(.Char { ch: 'f' }, ui.Mods { ctrl: true, shift: true }, .ToggleFullscreen)
+    v.key(.Escape, ui.Mods {}, .CloseAllOverlays)
+    v.key(.Tab, ui.Mods { ctrl: true }, .NextTab)
+    v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .PrevTab)
+    v.key(.Left, ui.Mods { opt: true }, .GoBack)
+    v.key(.Right, ui.Mods { opt: true }, .GoForward)
+    v.key(.Home, ui.Mods { opt: true }, .GoHome)
+    v.key(.Char { ch: 'q' }, ui.Mods { ctrl: true }, .QuitApp)
+}
+
+/// Draw connected Warm Blue Glass tabs + clickable BBB logo crest + native right-click menu hooks.
+pub fn draw_tab_items(s: blue_blood.shell.BrowserState, vertical: bool, mut v: ui.View<blue_blood.msg.Msg>) {
+    let p = blue_blood.theme.tokens.ThemePalette.of(s.dark_mode)
+    let act_st = v.style(blue_blood.theme.tokens.active_tab_style(p, vertical))
+    let inact_st = v.style(blue_blood.theme.tokens.inactive_tab_style(p, false))
+    let slept_st = v.style(blue_blood.theme.tokens.inactive_tab_style(p, true))
+    let title_act_st = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(12.5, 2u8) })
+    let title_inact_st = v.style(ui.Style { color: .Some(p.text_secondary), font: ui.Font.sized(12.5, 0u8) })
+    let close_st = v.style(blue_blood.theme.tokens.icon_circle_style(p, false))
+    let plus_st = v.style(blue_blood.theme.tokens.icon_circle_style(p, false))
+
+    // Top-left clickable BBB sapphire crest returns to blood://newtab.
+    blue_blood.theme.logo.draw_bbb_button(mut v, "bbb_strip_logo", 28.0, s.dark_mode, .GoHome)
+
+    for i in 0..s.tabs.tabs.len() {
+        let is_active = i == s.tabs.active_index
+        let tab = s.tabs.tabs[i]
+        let slept = tab.status is .Discarded
+        let cell_style = if is_active { act_st } else if slept { slept_st } else { inact_st }
+        let cont_bar_st = v.style(ui.Style {
+            bg: .Some(blue_blood.containers.accent_color(tab.container))
+            corners: .Capsule
+        })
+        let glyph: blue_blood.theme.icons.IconGlyph = if slept {
+            .Sleep
+        } else if tab.kind is .Internal { .. } {
+            .Spark
+        } else {
+            .Globe
+        }
+        let icon_ink = if is_active { p.accent_hi } else { p.text_muted }
+        let cont_tag = tab.container.short_tag()
+        let raw_lbl = "$cont_tag${tab.title}"
+        let lbl = clip_tab_title(raw_lbl, if vertical { 22 } else { 24 })
+
+        v.row("tab_cell_$i", ui.Box {
+            style: cell_style
+            w: if vertical { .Fill } else { .Hug }
+            h: .Fixed { pt: 32.0 }
+            gap: 7.0
+            align: .Center
+            justify: if vertical { .SpaceBetween } else { .Start }
+        }) { mut v =>
+            v.row("tab_left_$i", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.rect("tab_bar_$i", ui.Box { style: cont_bar_st, w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 16.0 } })
+                v.canvas_static("tab_ico_$i", ui.Size { w: 14.0, h: 14.0 }) { mut ctx =>
+                    blue_blood.theme.icons.draw_icon(mut ctx, glyph, 14.0, icon_ink)
+                }
+                v.text("tab_txt_$i", lbl, if is_active { title_act_st } else { title_inact_st })
+            }
+            if !tab.pinned {
+                blue_blood.theme.icons.icon_button(
+                    mut v,
+                    "tab_x_$i",
+                    .Close,
+                    20.0,
+                    p.text_muted,
+                    close_st,
+                    .CloseTab { index: i },
+                )
+            }
+        }
+        v.on_click(.SwitchTab { index: i })
+        v.on_right_click(.OpenTabContextMenu { index: i })
+    }
+
+    blue_blood.theme.icons.icon_button(
+        mut v,
+        "new_tab_btn",
+        .Plus,
+        28.0,
+        p.text_secondary,
+        plus_st,
+        .NewTab,
+    )
+}
+
+/// Draw the sleek Warm Blue Navigation Bar with circular vector icons and floating Capsule Omnibox.
+pub fn draw_toolbar(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
+    let p = blue_blood.theme.tokens.ThemePalette.of(s.dark_mode)
+    let active_idx = s.tabs.active_index
+    let has_tab = active_idx < s.tabs.tabs.len()
+    let shields_up = !has_tab || s.tabs.tabs[active_idx].shields_up
+    let shields_blocked = if has_tab { s.tabs.tabs[active_idx].shields_blocked } else { 0 }
+    let reader_on = has_tab && s.tabs.tabs[active_idx].reader_mode
+    let is_private = has_tab && (s.tabs.tabs[active_idx].container is .Private)
+    let is_internal = has_tab && (s.tabs.tabs[active_idx].kind is .Internal { .. })
+    let is_https = has_tab && (s.tabs.tabs[active_idx].kind is .HttpUrl { secure: true })
+    let z = if has_tab { blue_blood.layout.box_tree.clamp_zoom(s.tabs.tabs[active_idx].zoom) } else { 1.0 }
+    let zoom_pct = (z * 100.0 + 0.5).to_u64()
+    let starred = s.is_active_bookmarked()
+
+    let bar_bg = if is_private {
+        if s.dark_mode { ui.Color.srgb(24, 20, 44, 1.0) } else { ui.Color.srgb(242, 238, 252, 1.0) }
+    } else {
+        p.chrome_bg
+    }
+    let bar_style = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 7.0)
+        bg: .Some(bar_bg)
+    })
+    let ico_idle = v.style(blue_blood.theme.tokens.icon_circle_style(p, false))
+    let ico_on = v.style(blue_blood.theme.tokens.icon_circle_style(p, true))
+    let omni_shell = v.style(blue_blood.theme.tokens.omnibox_shell_style(p, is_private))
+    let omni_input = v.style(blue_blood.theme.tokens.omnibox_input_style(p))
+    let zoom_chip_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
+    let count_badge_st = v.style(blue_blood.theme.tokens.tone_badge_style(p, p.accent_hi))
+
+    let back_ink = if s.tabs.can_go_back() { p.text_primary } else { p.text_muted }
+    let fwd_ink = if s.tabs.can_go_forward() { p.text_primary } else { p.text_muted }
+    let lock_glyph: blue_blood.theme.icons.IconGlyph = if is_internal { .Spark } else if is_https { .Lock } else { .Unlock }
+    let lock_ink = if is_internal { p.accent_hi } else if is_https { p.secure_green } else { p.warn_amber }
+
+    v.row("nav_toolbar", ui.Box { style: bar_style, gap: 6.0, align: .Center }) { mut v =>
+        blue_blood.theme.icons.icon_button(mut v, "btn_back", .Back, 30.0, back_ink, ico_idle, .GoBack)
+        blue_blood.theme.icons.icon_button(mut v, "btn_fwd", .Forward, 30.0, fwd_ink, ico_idle, .GoForward)
+        blue_blood.theme.icons.icon_button(mut v, "btn_reload", .Reload, 30.0, p.text_secondary, ico_idle, .ReloadActive)
+        blue_blood.theme.icons.icon_button(mut v, "btn_home", .Home, 30.0, p.text_secondary, ico_idle, .GoHome)
+
+        // Floating Capsule Omnibox Pill with inline Security Padlock, Seamless Field, Zoom, Reader, and Gold Star.
+        v.row("omnibox_capsule", ui.Box {
+            style: omni_shell
+            w: .Fill
+            h: .Fixed { pt: 34.0 }
+            gap: 4.0
+            align: .Center
+        }) { mut v =>
+            blue_blood.theme.icons.icon_button(
+                mut v,
+                "btn_site_info",
+                lock_glyph,
+                26.0,
+                lock_ink,
+                if s.site_popover_open { ico_on } else { ico_idle },
+                .ToggleSiteInfoPopover,
+            )
+
+            v.field(
+                "omnibox",
+                "Search with ${s.search_engine.label()} or enter address...",
+                s.omnibox_text,
+                ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 }, style: omni_input },
+            ) { move next => blue_blood.msg.Msg.OmniboxEdited { text: move next } }
+
+            if zoom_pct != 100 {
+                v.button_box("omni_zoom", "$zoom_pct%", .Hug, .Fixed { pt: 24.0 }, zoom_chip_st, .ZoomReset)
+            }
+            if !is_internal {
+                blue_blood.theme.icons.icon_button(
+                    mut v,
+                    "btn_reader",
+                    .Reader,
+                    26.0,
+                    if reader_on { p.accent_hi } else { p.text_muted },
+                    if reader_on { ico_on } else { ico_idle },
+                    .ToggleReaderMode,
+                )
+            }
+            blue_blood.theme.icons.icon_button(
+                mut v,
+                "btn_star",
+                if starred { .StarFilled } else { .Star },
+                26.0,
+                if starred { p.warm_gold } else { p.text_muted },
+                ico_idle,
+                .ToggleBookmarkActive,
+            )
+        }
+
+        // Right-side clean vector icon rail.
+        blue_blood.theme.icons.icon_button(
+            mut v,
+            "btn_shields",
+            .Shield,
+            30.0,
+            if shields_up { p.accent_hi } else { p.danger_coral },
+            if s.site_popover_open { ico_on } else { ico_idle },
+            .ToggleSiteInfoPopover,
+        )
+        if shields_blocked > 0 {
+            v.text("shields_cnt", "$shields_blocked", count_badge_st)
+        }
+        blue_blood.theme.icons.icon_button(
+            mut v,
+            "btn_downloads",
+            .Download,
+            30.0,
+            p.text_secondary,
+            ico_idle,
+            .QuickNavigate { raw: "blood://downloads" },
+        )
+        blue_blood.theme.icons.icon_button(
+            mut v,
+            "btn_split",
+            .Split,
+            30.0,
+            if s.split_view.enabled { p.accent_hi } else { p.text_secondary },
+            if s.split_view.enabled { ico_on } else { ico_idle },
+            .ToggleSplitView,
+        )
+        blue_blood.theme.icons.icon_button(
+            mut v,
+            "btn_panel",
+            .Panel,
+            30.0,
+            if s.side_panel.open { p.accent_hi } else { p.text_secondary },
+            if s.side_panel.open { ico_on } else { ico_idle },
+            .ToggleSidePanel,
+        )
+        blue_blood.theme.icons.icon_button(
+            mut v,
+            "btn_theme",
+            if s.dark_mode { .Sun } else { .Moon },
+            30.0,
+            p.text_secondary,
+            ico_idle,
+            .ToggleTheme,
+        )
+    }
+}
+
+/// Seamless 2.5pt luminous cerulean loading progress beam fused directly under the navbar.
+pub fn draw_loading_progress_bar(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
+    let p = blue_blood.theme.tokens.ThemePalette.of(s.dark_mode)
+    let idx = s.tabs.active_index
+    if idx >= s.tabs.tabs.len() || !s.tabs.tabs[idx].loading {
+        let hairline = v.style(ui.Style { bg: .Some(p.border_subtle) })
+        v.rect("nav_hairline", ui.Box { style: hairline, w: .Fill, h: .Fixed { pt: 1.0 } })
+        return
+    }
+    let raw_p = s.tabs.tabs[idx].loading_progress
+    let clamped = if raw_p < 0.12 { 0.12 } else if raw_p > 1.0 { 1.0 } else { raw_p }
+    let fill_pt = clamped * 1280.0
+    let track_st = v.style(ui.Style { bg: .Some(p.surface_alt) })
+    let fill_st = v.style(ui.Style {
+        bg: .Some(p.accent_hi)
+        gradient: .Some(ui.Gradient { from: p.accent, to: p.accent_hi, vertical: false, rim_alpha: 0.0 })
+    })
+    v.row("top_load_track", ui.Box { style: track_st, w: .Fill, h: .Fixed { pt: 2.5 } }) { mut v =>
+        v.rect("top_load_fill", ui.Box { style: fill_st, w: .Fixed { pt: fill_pt }, h: .Fixed { pt: 2.5 } })
+    }
+}
+
+/// Quiet Warm Blue bookmark bar using pill chips.
+pub fn draw_bookmark_bar(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
+    if !s.show_bookmark_bar {
+        return
+    }
+    let p = blue_blood.theme.tokens.ThemePalette.of(s.dark_mode)
+    let bm_bar_st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 4.0)
+        bg: .Some(p.chrome_bg)
+    })
+    let chip_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
+    v.row("bookmark_bar", ui.Box { style: bm_bar_st, gap: 4.0, align: .Center }) { mut v =>
+        for i in 0..s.bookmarks.len() {
+            let target = s.bookmarks[i].url.clone()
+            v.button_box("bm_chip_$i", s.bookmarks[i].title, .Hug, .Fixed { pt: 24.0 }, chip_st, .QuickNavigate { raw: target })
+        }
+    }
+}
+
+/// Warm Blue glass Find-in-Page bar.
+pub fn draw_find_bar(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
+    if !s.find.open {
+        return
+    }
+    let p = blue_blood.theme.tokens.ThemePalette.of(s.dark_mode)
+    let bar_st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 6.0)
+        bg: .Some(p.surface_alt)
+    })
+    let field_st = v.style(blue_blood.theme.tokens.omnibox_input_style(p))
+    let pill_st = v.style(blue_blood.theme.tokens.secondary_pill_style(p))
+    let badge_st = v.style(blue_blood.theme.tokens.tone_badge_style(p, p.accent_hi))
+    let close_st = v.style(blue_blood.theme.tokens.icon_circle_style(p, false))
+
+    v.row("find_bar", ui.Box { style: bar_st, gap: 8.0, align: .Center }) { mut v =>
+        v.canvas_static("find_ico", ui.Size { w: 16.0, h: 16.0 }) { mut ctx =>
+            blue_blood.theme.icons.draw_icon(mut ctx, .Search, 16.0, p.accent_hi)
+        }
+        v.field(
+            "find_input",
+            "Find in page...",
+            s.find.query,
+            ui.FieldSpec { w: .Fixed { pt: 260.0 }, h: .Fixed { pt: 28.0 }, style: field_st },
+        ) { move next => blue_blood.msg.Msg.FindQueryEdited { text: move next } }
+        v.text("find_badge", s.find.summary(), badge_st)
+        v.button_box("find_prev_btn", "Prev", .Hug, .Fixed { pt: 26.0 }, pill_st, .FindPrev)
+        v.button_box("find_next_btn", "Next", .Hug, .Fixed { pt: 26.0 }, pill_st, .FindNext)
+        blue_blood.theme.icons.icon_button(mut v, "find_close_btn", .Close, 24.0, p.text_muted, close_st, .CloseFindBar)
+    }
+}
+
+/// Warm Blue collapsible right-hand Side Panel (`Marks | Read | Hist | Tools`).
+pub fn draw_side_panel(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
+    if !s.side_panel.open {
+        return
+    }
+    let p = blue_blood.theme.tokens.ThemePalette.of(s.dark_mode)
+    let active_idx = s.tabs.active_index
+    let pinned = active_idx < s.tabs.tabs.len() && s.tabs.tabs[active_idx].pinned
+    let canvas_on = active_idx < s.tabs.tabs.len() && s.tabs.tabs[active_idx].canvas_view
+
+    let rail_st = v.style(ui.Style {
+        pad: ui.Insets.all(12.0)
+        bg: .Some(p.surface_alt)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+    })
+    let tab_on_st = v.style(blue_blood.theme.tokens.primary_pill_style(p))
+    let tab_off_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
+    let row_btn_st = v.style(blue_blood.theme.tokens.secondary_pill_style(p))
+    let ghost_row_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
+    let head_st = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(13.5, 2u8) })
+
+    v.col("side_panel_rail", ui.Box { style: rail_st, w: .Fixed { pt: 274.0 }, h: .Fill, gap: 10.0 }) { mut v =>
+        v.row("sp_tabs", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+            v.button_box("sp_t_bm", "Marks", .Hug, .Fixed { pt: 26.0 }, if s.side_panel.active_tab is .Bookmarks { tab_on_st } else { tab_off_st }, .SelectSidePanelTab { tab: .Bookmarks })
+            v.button_box("sp_t_rl", "Read", .Hug, .Fixed { pt: 26.0 }, if s.side_panel.active_tab is .ReadingList { tab_on_st } else { tab_off_st }, .SelectSidePanelTab { tab: .ReadingList })
+            v.button_box("sp_t_h", "Hist", .Hug, .Fixed { pt: 26.0 }, if s.side_panel.active_tab is .History { tab_on_st } else { tab_off_st }, .SelectSidePanelTab { tab: .History })
+            v.button_box("sp_t_c", "Tools", .Hug, .Fixed { pt: 26.0 }, if s.side_panel.active_tab is .Shields { tab_on_st } else { tab_off_st }, .SelectSidePanelTab { tab: .Shields })
+        }
+        match s.side_panel.active_tab {
+            .Bookmarks => {
+                v.text("sp_bm_hd", "Bookmarks (${s.bookmarks.len()})", head_st)
+                for i in 0..s.bookmarks.len() {
+                    let target = s.bookmarks[i].url.clone()
+                    v.button_box("sp_bm_$i", s.bookmarks[i].title, .Fill, .Fixed { pt: 28.0 }, ghost_row_st, .QuickNavigate { raw: target })
+                }
+            }
+            .ReadingList => {
+                v.text("sp_rl_hd", "Reading List (${s.side_panel.reading_list.len()})", head_st)
+                v.button_box("sp_rl_add", "Save / Remove Active Page", .Fill, .Fixed { pt: 30.0 }, row_btn_st, .ToggleReadingListActive)
+                for i in 0..s.side_panel.reading_list.len() {
+                    let target = s.side_panel.reading_list[i].url.clone()
+                    v.button_box("sp_rl_$i", s.side_panel.reading_list[i].title, .Fill, .Fixed { pt: 28.0 }, ghost_row_st, .QuickNavigate { raw: target })
+                }
+            }
+            .History => {
+                v.text("sp_h_hd", "Recent History", head_st)
+                if active_idx < s.tabs.tabs.len() {
+                    let nav = s.tabs.tabs[active_idx].nav_stack
+                    for i in 0..nav.len() {
+                        let target = nav[i].url.clone()
+                        v.button_box("sp_hist_$i", nav[i].title, .Fill, .Fixed { pt: 28.0 }, ghost_row_st, .QuickNavigate { raw: target })
+                    }
+                }
+            }
+            .Shields => {
+                v.text("sp_tools_hd", "Workspace Controls", head_st)
+                v.button_box("sp_pin", if pinned { "Unpin Active Tab" } else { "Pin Active Tab" }, .Fill, .Fixed { pt: 30.0 }, row_btn_st, .TogglePinActive)
+                v.button_box("sp_find", "Find in Page (Ctrl+F)", .Fill, .Fixed { pt: 30.0 }, row_btn_st, .ToggleFindBar)
+                v.button_box("sp_cmd", "Commander Palette (Ctrl+Space)", .Fill, .Fixed { pt: 30.0 }, row_btn_st, .ToggleCommander)
+                v.button_box("sp_dt", "DevTools Inspector (Ctrl+Shift+I)", .Fill, .Fixed { pt: 30.0 }, ghost_row_st, .ToggleDevTools)
+                v.button_box("sp_canvas", if canvas_on { "Hide CSS Layout Canvas" } else { "Inspect CSS Canvas" }, .Fill, .Fixed { pt: 30.0 }, ghost_row_st, .ToggleLayoutCanvasView)
+                v.button_box("sp_cont", "New Tab: ${s.next_container.label()}", .Fill, .Fixed { pt: 30.0 }, row_btn_st, .CycleNewTabContainer)
+                v.button_box("sp_eng", "Search: ${s.search_engine.label()}", .Fill, .Fixed { pt: 30.0 }, ghost_row_st, .CycleSearchEngine)
+                v.button_box("sp_strip", if s.tabs.layout is .Horizontal { "Switch to Vertical Tabs" } else { "Switch to Horizontal Tabs" }, .Fill, .Fixed { pt: 30.0 }, ghost_row_st, .ToggleStripLayout)
+                v.button_box("sp_reopen", "Reopen Closed (${s.tabs.closed_tabs.len()})", .Fill, .Fixed { pt: 30.0 }, ghost_row_st, .ReopenClosedTab)
+            }
+        }
+    }
+}
+
+/// Warm Blue collapsible bottom DevTools drawer (`Elements | Network | Source`).
+pub fn draw_devtools_drawer(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
+    if !s.devtools.open {
+        return
+    }
+    let p = blue_blood.theme.tokens.ThemePalette.of(s.dark_mode)
+    let drawer_st = v.style(ui.Style {
+        pad: ui.Insets.xy(14.0, 10.0)
+        bg: .Some(p.surface_alt)
+        border_w: 1.0
+        border: .Some(p.border_strong)
+    })
+    let tab_on_st = v.style(blue_blood.theme.tokens.primary_pill_style(p))
+    let tab_off_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
+    let close_st = v.style(blue_blood.theme.tokens.icon_circle_style(p, false))
+    let meta_st = v.style(ui.Style { color: .Some(p.text_secondary), font: ui.Font.sized(12.5, 4u8) })
+
+    v.col("devtools_drawer", ui.Box { style: drawer_st, w: .Fill, h: .Fixed { pt: 224.0 }, gap: 8.0 }) { mut v =>
+        v.row("dt_bar", ui.Box { gap: 6.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.row("dt_tabs_l", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                v.button_box("dt_el", "Elements", .Hug, .Fixed { pt: 26.0 }, if s.devtools.active_tab is .Elements { tab_on_st } else { tab_off_st }, .SelectDevToolsTab { tab: .Elements })
+                v.button_box("dt_net", "Network (${s.devtools.network_log.len()})", .Hug, .Fixed { pt: 26.0 }, if s.devtools.active_tab is .Network { tab_on_st } else { tab_off_st }, .SelectDevToolsTab { tab: .Network })
+                v.button_box("dt_src", "Source (Ctrl+U)", .Hug, .Fixed { pt: 26.0 }, if s.devtools.active_tab is .Source { tab_on_st } else { tab_off_st }, .SelectDevToolsTab { tab: .Source })
+            }
+            blue_blood.theme.icons.icon_button(mut v, "dt_close", .Close, 24.0, p.text_muted, close_st, .ToggleDevTools)
+        }
+        v.scroll("dt_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+            let idx = s.tabs.active_index
+            match s.devtools.active_tab {
+                .Elements => {
+                    if idx < s.tabs.tabs.len() {
+                        let rows = blue_blood.devtools.inspector.summarize_dom_elements(
+                            s.tabs.tabs[idx].dom,
+                            s.tabs.tabs[idx].styles,
+                            24,
+                        )
+                        v.text("dt_el_sum", "DOM: ${s.tabs.tabs[idx].dom.node_count()} nodes | CSS Rules: ${s.tabs.tabs[idx].styles.rule_count} | Layout Boxes: ${s.tabs.tabs[idx].layout.boxes.len()} | Ads Hidden: ${s.tabs.tabs[idx].styles.cosmetic_hidden_count}", meta_st)
+                        for i in 0..rows.len() {
+                            v.text("dt_el_r_$i", rows[i], meta_st)
+                        }
+                    }
+                }
+                .Network => {
+                    if s.devtools.network_log.is_empty() {
+                        v.text("dt_net_empty", "No network or Shields events logged yet.", meta_st)
+                    } else {
+                        for i in 0..s.devtools.network_log.len() {
+                            let e = s.devtools.network_log[i]
+                            let tag = if e.blocked_by_shields { "BLOCKED_BY_SHIELDS" } else { "HTTP ${e.status}" }
+                            v.text("dt_net_r_$i", "[$tag | ${e.bytes} B | ${e.encoding}] ${e.url}", meta_st)
+                        }
+                    }
+                }
+                .Source => {
+                    if idx < s.tabs.tabs.len() {
+                        let src = if s.tabs.tabs[idx].raw_html.is_empty() {
+                            s.tabs.tabs[idx].page_buffer
+                        } else {
+                            s.tabs.tabs[idx].raw_html
+                        }
+                        let hl = blue_blood.devtools.inspector.highlight_source_lines(src, 48)
+                        for i in 0..hl.len() {
+                            let st = v.style(ui.Style {
+                                font: ui.Font.sized(12.0, 4u8)
+                                color: .Some(blue_blood.devtools.inspector.tone_color(hl[i].primary_tone, s.dark_mode))
+                            })
+                            v.text("dt_src_$i", "${hl[i].line_no}: ${hl[i].text}", st)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Quiet Warm Blue status bar.
+pub fn draw_status_footer(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
+    let p = blue_blood.theme.tokens.ThemePalette.of(s.dark_mode)
+    let counts = s.tabs.counts()
+    let foot_st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 4.0)
+        bg: .Some(p.canvas_bg)
+    })
+    let txt_st = v.style(ui.Style { color: .Some(p.text_muted), font: ui.Font.sized(11.5, 0u8) })
+    v.row("status_footer", ui.Box { style: foot_st, justify: .SpaceBetween, align: .Center }) { mut v =>
+        v.text("sf_l", s.status_note, txt_st)
+        v.text("sf_r", "${s.tabs.tabs.len()} tabs (${counts.discarded} slept) | Auto-Sleep: ${s.discarder.preset.label()} | Ctrl+Space Commander", txt_st)
+    }
+}
+
+/// Layer-1 floating glass overlays (`Style.overlay: true`) with Wallace Gaussian drop shadows:
+/// Omnibox Autocomplete Dropdown, Site Security Popover, Right-Click Tab Context Menu, Floating Commander Modal, and Toast.
+pub fn draw_floating_overlays(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
+    let p = blue_blood.theme.tokens.ThemePalette.of(s.dark_mode)
+    let ov_panel = v.style(blue_blood.theme.tokens.floating_overlay_style(p))
+    let row_st = v.style(blue_blood.theme.tokens.ghost_pill_style(p))
+    let sec_st = v.style(blue_blood.theme.tokens.secondary_pill_style(p))
+    let danger_st = v.style(blue_blood.theme.tokens.danger_pill_style(p))
+    let head_st = v.style(ui.Style { color: .Some(p.text_primary), font: ui.Font.sized(14.0, 2u8) })
+    let sub_st = v.style(ui.Style { color: .Some(p.text_secondary), font: ui.Font.sized(12.0, 0u8) })
+
+    // 1. Floating Omnibox Autocomplete Dropdown.
+    if s.autocomplete_open && !s.autocomplete_items.is_empty() && !s.commander.open {
+        v.col("ov_ac_wrap", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 150.0, top: 84.0, right: 200.0, bottom: 0.0 } }) { mut v =>
+            v.col("ov_ac_panel", ui.Box { style: ov_panel, w: .Fill, max_w: 720.0, gap: 4.0 }) { mut v =>
+                let lim = if s.autocomplete_items.len() > 6 { 6 } else { s.autocomplete_items.len() }
+                for i in 0..lim {
+                    let it = s.autocomplete_items[i]
+                    let target = if it.subtitle.starts_with("http") || it.subtitle.starts_with("blood://") {
+                        it.subtitle.clone()
+                    } else {
+                        it.title.clone()
+                    }
+                    v.button_box(
+                        "ac_row_$i",
+                        "[${it.category}] ${it.title}  —  ${it.subtitle}",
+                        .Fill,
+                        .Fixed { pt: 30.0 },
+                        if i == 0 { sec_st } else { row_st },
+                        .PickAutocomplete { url: target },
+                    )
+                }
+            }
+        }
+    }
+
+    // 2. Floating Site Security & Shields Popover (triggered by clicking Omnibox Padlock or Shields icon).
+    if s.site_popover_open {
+        let idx = s.tabs.active_index
+        let host = if idx < s.tabs.tabs.len() { blue_blood.url_util.extract_host(s.tabs.tabs[idx].url) } else { "blood://newtab" }
+        let sh_up = idx >= s.tabs.tabs.len() || s.tabs.tabs[idx].shields_up
+        let blocked = if idx < s.tabs.tabs.len() { s.tabs.tabs[idx].shields_blocked } else { 0 }
+        let is_https = idx < s.tabs.tabs.len() && (s.tabs.tabs[idx].kind is .HttpUrl { secure: true })
+        let conn_lbl = if is_https { "Connection secured by OpenSSL 3 TLS 1.3" } else { "Internal / Non-HTTPS Origin" }
+
+        v.col("ov_site_wrap", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 150.0, top: 84.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("ov_site_panel", ui.Box { style: ov_panel, w: .Fixed { pt: 340.0 }, gap: 8.0 }) { mut v =>
+                v.text("sp_host", host, head_st)
+                v.text("sp_tls", conn_lbl, sub_st)
+                v.text("sp_blk", "Shields blocked $blocked tracker/ad item(s) on this tab", sub_st)
+                v.button_box(
+                    "sp_sh_tog",
+                    if sh_up { "Shields UP — Click to Pause" } else { "Shields PAUSED — Click to Enable" },
+                    .Fill,
+                    .Fixed { pt: 32.0 },
+                    if sh_up { sec_st } else { danger_st },
+                    .ToggleShieldsActive,
+                )
+                v.button_box(
+                    "sp_https_tog",
+                    if s.https_upgrader.enabled { "HTTPS-First Upgrade: ON" } else { "HTTPS-First Upgrade: OFF" },
+                    .Fill,
+                    .Fixed { pt: 30.0 },
+                    row_st,
+                    .ToggleHttpsUpgrade,
+                )
+                v.button_box("sp_close", "Done", .Fill, .Fixed { pt: 28.0 }, row_st, .ToggleSiteInfoPopover)
+            }
+        }
+    }
+
+    // 3. Native Right-Click Tab Context Menu (`v.on_right_click`).
+    if s.tab_ctx_index is .Some(t_idx) && t_idx < s.tabs.tabs.len() {
+        let tab = s.tabs.tabs[t_idx]
+        let left_off = 44.0 + (t_idx.to_f32() * 110.0)
+        let clamped_left = if left_off > 920.0 { 920.0 } else { left_off }
+        v.col("ov_tctx_wrap", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: clamped_left, top: 42.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("ov_tctx_panel", ui.Box { style: ov_panel, w: .Fixed { pt: 220.0 }, gap: 4.0 }) { mut v =>
+                v.text("tctx_hd", clip_tab_title(tab.title, 22), head_st)
+                v.button_box("tctx_pin", if tab.pinned { "Unpin Tab" } else { "Pin Tab" }, .Fill, .Fixed { pt: 28.0 }, row_st, .TogglePinActive)
+                v.button_box("tctx_mute", if tab.muted { "Unmute Tab" } else { "Mute Tab" }, .Fill, .Fixed { pt: 28.0 }, row_st, .ToggleMuteActive)
+                v.button_box("tctx_dup", "Duplicate Tab", .Fill, .Fixed { pt: 28.0 }, row_st, .DuplicateActiveTab)
+                if t_idx != s.tabs.active_index {
+                    v.button_box("tctx_sleep", "Sleep Tab (<1 KB)", .Fill, .Fixed { pt: 28.0 }, row_st, .DiscardTab { index: t_idx })
+                }
+                v.button_box("tctx_close", "Close Tab", .Fill, .Fixed { pt: 28.0 }, danger_st, .CloseTab { index: t_idx })
+            }
+        }
+    }
+
+    // 4. Centered Floating Glass Commander Palette (`Ctrl+Space`) with soft dimmed backdrop.
+    if s.commander.open {
+        let dim_st = v.style(ui.Style { bg: .Some(p.backdrop_dim), overlay: true, blocks_input: true })
+        let field_st = v.style(blue_blood.theme.tokens.omnibox_input_style(p))
+        let close_st = v.style(blue_blood.theme.tokens.icon_circle_style(p, false))
+        v.col("ov_cmd_backdrop", ui.Box {
+            style: dim_st
+            w: .Fill
+            h: .Fill
+            align: .Center
+            pad: ui.Insets { left: 24.0, top: 86.0, right: 24.0, bottom: 24.0 }
+        }) { mut v =>
+            v.col("commander_palette", ui.Box { style: ov_panel, w: .Fixed { pt: 620.0 }, gap: 8.0 }) { mut v =>
+                v.row("cmd_head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.canvas_static("cmd_ico", ui.Size { w: 18.0, h: 18.0 }) { mut ctx =>
+                        blue_blood.theme.icons.draw_icon(mut ctx, .Search, 18.0, p.accent_hi)
+                    }
+                    v.field(
+                        "cmd_input",
+                        "Jump to tab, bookmark, history, or run command...",
+                        s.commander.query,
+                        ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: field_st },
+                    ) { move next => blue_blood.msg.Msg.CommanderQueryEdited { text: move next } }
+                    blue_blood.theme.icons.icon_button(mut v, "cmd_close", .Close, 26.0, p.text_muted, close_st, .CloseCommander)
+                }
+                let lim = if s.commander.results.len() > 8 { 8 } else { s.commander.results.len() }
+                for i in 0..lim {
+                    let row = s.commander.results[i]
+                    v.button_box(
+                        "cmd_row_$i",
+                        "[${row.category}] ${row.title}  —  ${row.subtitle}",
+                        .Fill,
+                        .Fixed { pt: 32.0 },
+                        if i == 0 { sec_st } else { row_st },
+                        .ExecuteCommander { index: i },
+                    )
+                }
+            }
+        }
+    }
+
+    // 5. Subtle floating Toast notification at bottom-right.
+    if !s.toast_text.is_empty() {
+        let toast_st = v.style(ui.Style {
+            pad: ui.Insets.xy(14.0, 8.0)
+            corners: .Capsule
+            bg: .Some(p.surface_bg)
+            border_w: 1.0
+            border: .Some(p.accent_hi)
+            color: .Some(p.text_primary)
+            font: ui.Font.sized(12.5, 1u8)
+            shadow_blur: 16.0
+            shadow_dy: 4.0
+            shadow_alpha: 0.35
+            overlay: true
+            blocks_input: false
+        })
+        v.col("ov_toast_wrap", ui.Box {
+            w: .Fill
+            h: .Fill
+            align: .End
+            justify: .End
+            pad: ui.Insets { left: 0.0, top: 0.0, right: 20.0, bottom: 42.0 }
+        }) { mut v =>
+            v.button_box("ov_toast_pill", s.toast_text, .Hug, .Fixed { pt: 32.0 }, toast_st, .DismissToast)
+        }
+    }
+}

@@ -1,0 +1,293 @@
+namespace blue_blood.theme.tokens
+
+/// Complete Warm Blue ("Sapphire & Twilight") semantic color palette for BlueBlood Browser.
+pub struct ThemePalette {
+    pub dark: bool
+    pub canvas_bg: ui.Color
+    pub chrome_bg: ui.Color
+    pub surface_bg: ui.Color
+    pub surface_alt: ui.Color
+    pub hover_bg: ui.Color
+    pub pressed_bg: ui.Color
+    pub page_bg: ui.Color
+    pub border_subtle: ui.Color
+    pub border_strong: ui.Color
+    pub text_primary: ui.Color
+    pub text_secondary: ui.Color
+    pub text_muted: ui.Color
+    pub accent: ui.Color
+    pub accent_hi: ui.Color
+    pub accent_deep: ui.Color
+    pub accent_tint: ui.Color
+    pub on_accent: ui.Color
+    pub warm_gold: ui.Color
+    pub secure_green: ui.Color
+    pub warn_amber: ui.Color
+    pub danger_coral: ui.Color
+    pub backdrop_dim: ui.Color
+}
+
+/// Resolve the Warm Blue palette for Dark or Light mode.
+pub fn ThemePalette.of(dark: bool) -> ThemePalette {
+    if dark {
+        ThemePalette {
+            dark: true
+            canvas_bg: ui.Color.srgb(11, 17, 30, 1.0)
+            chrome_bg: ui.Color.srgb(17, 26, 46, 1.0)
+            surface_bg: ui.Color.srgb(23, 35, 60, 1.0)
+            surface_alt: ui.Color.srgb(19, 30, 52, 1.0)
+            hover_bg: ui.Color.srgb(32, 49, 82, 1.0)
+            pressed_bg: ui.Color.srgb(41, 63, 104, 1.0)
+            page_bg: ui.Color.srgb(14, 21, 36, 1.0)
+            border_subtle: ui.Color.srgb(147, 197, 253, 0.14)
+            border_strong: ui.Color.srgb(96, 165, 250, 0.36)
+            text_primary: ui.Color.srgb(244, 246, 250, 1.0)
+            text_secondary: ui.Color.srgb(166, 189, 224, 1.0)
+            text_muted: ui.Color.srgb(116, 143, 184, 1.0)
+            accent: ui.Color.srgb(43, 127, 224, 1.0)
+            accent_hi: ui.Color.srgb(92, 168, 255, 1.0)
+            accent_deep: ui.Color.srgb(28, 92, 178, 1.0)
+            accent_tint: ui.Color.srgb(59, 130, 246, 0.18)
+            on_accent: ui.Color.srgb(248, 250, 255, 1.0)
+            warm_gold: ui.Color.srgb(246, 183, 86, 1.0)
+            secure_green: ui.Color.srgb(52, 211, 153, 1.0)
+            warn_amber: ui.Color.srgb(251, 191, 36, 1.0)
+            danger_coral: ui.Color.srgb(248, 113, 113, 1.0)
+            backdrop_dim: ui.Color.srgb(6, 10, 20, 0.62)
+        }
+    } else {
+        ThemePalette {
+            dark: false
+            canvas_bg: ui.Color.srgb(228, 238, 250, 1.0)
+            chrome_bg: ui.Color.srgb(247, 250, 254, 1.0)
+            surface_bg: ui.Color.srgb(255, 255, 255, 1.0)
+            surface_alt: ui.Color.srgb(237, 244, 252, 1.0)
+            hover_bg: ui.Color.srgb(218, 232, 249, 1.0)
+            pressed_bg: ui.Color.srgb(198, 219, 245, 1.0)
+            page_bg: ui.Color.srgb(251, 252, 254, 1.0)
+            border_subtle: ui.Color.srgb(30, 64, 120, 0.13)
+            border_strong: ui.Color.srgb(37, 99, 235, 0.34)
+            text_primary: ui.Color.srgb(18, 32, 56, 1.0)
+            text_secondary: ui.Color.srgb(64, 88, 126, 1.0)
+            text_muted: ui.Color.srgb(108, 130, 162, 1.0)
+            accent: ui.Color.srgb(36, 107, 214, 1.0)
+            accent_hi: ui.Color.srgb(59, 130, 246, 1.0)
+            accent_deep: ui.Color.srgb(24, 78, 170, 1.0)
+            accent_tint: ui.Color.srgb(37, 99, 235, 0.12)
+            on_accent: ui.Color.srgb(255, 255, 255, 1.0)
+            warm_gold: ui.Color.srgb(214, 132, 22, 1.0)
+            secure_green: ui.Color.srgb(16, 148, 102, 1.0)
+            warn_amber: ui.Color.srgb(202, 118, 14, 1.0)
+            danger_coral: ui.Color.srgb(215, 58, 73, 1.0)
+            backdrop_dim: ui.Color.srgb(12, 24, 48, 0.38)
+        }
+    }
+}
+
+/// Primary Warm Sapphire gradient CTA pill button (replaces Blood default crimson `.Primary`).
+pub fn primary_pill_style(p: ThemePalette) -> ui.Style {
+    ui.Style {
+        pad: ui.Insets.xy(14.0, 6.0)
+        corners: .Capsule
+        bg: .Some(p.accent)
+        hover_bg: .Some(p.accent_hi)
+        pressed_bg: .Some(p.accent_deep)
+        gradient: .Some(ui.Gradient { from: p.accent_hi, to: p.accent_deep, vertical: true, rim_alpha: 0.16 })
+        glass: .Pill
+        glass_rim: .Some(ui.GlassRim { width: 0.6, glow_spread: 4.0, glow: 0.03, sheen: 0.45, corner: 0.35 })
+        color: .Some(p.on_accent)
+        font: ui.Font.sized(13.0, 2u8)
+        shadow_blur: 8.0
+        shadow_dy: 2.0
+        shadow_alpha: if p.dark { 0.35 } else { 0.18 }
+    }
+}
+
+/// Secondary subtle Warm Blue pill button.
+pub fn secondary_pill_style(p: ThemePalette) -> ui.Style {
+    ui.Style {
+        pad: ui.Insets.xy(12.0, 6.0)
+        corners: .Capsule
+        bg: .Some(p.surface_bg)
+        hover_bg: .Some(p.hover_bg)
+        pressed_bg: .Some(p.pressed_bg)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+        hover_border: .Some(p.border_strong)
+        color: .Some(p.text_primary)
+        font: ui.Font.sized(13.0, 1u8)
+    }
+}
+
+/// Quiet ghost pill button (bookmark chips, subtle toolbar items).
+pub fn ghost_pill_style(p: ThemePalette) -> ui.Style {
+    ui.Style {
+        pad: ui.Insets.xy(10.0, 5.0)
+        corners: .Capsule
+        hover_bg: .Some(p.hover_bg)
+        pressed_bg: .Some(p.pressed_bg)
+        color: .Some(p.text_secondary)
+        hover_color: .Some(p.text_primary)
+        font: ui.Font.sized(12.5, 1u8)
+    }
+}
+
+/// Soft coral danger pill (Shields OFF warning / destructive history wipe).
+pub fn danger_pill_style(p: ThemePalette) -> ui.Style {
+    ui.Style {
+        pad: ui.Insets.xy(12.0, 6.0)
+        corners: .Capsule
+        bg: .Some(ui.Color.srgb(220, 56, 72, if p.dark { 0.24 } else { 0.14 }))
+        hover_bg: .Some(ui.Color.srgb(220, 56, 72, if p.dark { 0.38 } else { 0.22 }))
+        border_w: 1.0
+        border: .Some(p.danger_coral)
+        color: .Some(p.danger_coral)
+        font: ui.Font.sized(12.5, 2u8)
+    }
+}
+
+/// Circular vector icon button container (32x32pt).
+pub fn icon_circle_style(p: ThemePalette, active: bool) -> ui.Style {
+    ui.Style {
+        corners: .Circle
+        bg: if active { .Some(p.accent_tint) } else { .None }
+        hover_bg: .Some(p.hover_bg)
+        pressed_bg: .Some(p.pressed_bg)
+        border_w: if active { 1.0 } else { 0.0 }
+        border: if active { .Some(p.border_strong) } else { .None }
+    }
+}
+
+/// Connected active browser tab with top rounded corners + Liquid Glass catch-light.
+pub fn active_tab_style(p: ThemePalette, vertical: bool) -> ui.Style {
+    ui.Style {
+        pad: ui.Insets.xy(10.0, 6.0)
+        radii: if vertical {
+            .None
+        } else {
+            .Some(ui.CornerRadii { tl: 10.0, tr: 10.0, br: 0.0, bl: 0.0 })
+        }
+        corners: if vertical { .Squircle } else { .Rounded }
+        radius: if vertical { 10.0 } else { 0.0 }
+        bg: .Some(p.chrome_bg)
+        border_w: 1.0
+        border: .Some(p.border_strong)
+        glass: .Surface
+        glass_rim: .Some(ui.GlassRim { width: 0.6, glow_spread: 5.0, glow: 0.03, sheen: 0.42, corner: 0.38 })
+        shadow_blur: 10.0
+        shadow_dy: 2.0
+        shadow_alpha: if p.dark { 0.28 } else { 0.08 }
+    }
+}
+
+/// Quiet unfocused browser tab with hover lift and dim opacity when slept.
+pub fn inactive_tab_style(p: ThemePalette, slept: bool) -> ui.Style {
+    ui.Style {
+        pad: ui.Insets.xy(10.0, 6.0)
+        corners: .Rounded
+        radius: 8.0
+        hover_bg: .Some(p.hover_bg)
+        pressed_bg: .Some(p.pressed_bg)
+        opacity: if slept { 0.62 } else { 0.92 }
+        hover_opacity: .Some(1.0)
+    }
+}
+
+/// Floating Capsule Omnibox shell with subtle sapphire glass rim.
+pub fn omnibox_shell_style(p: ThemePalette, is_private: bool) -> ui.Style {
+    let rim_col = if is_private {
+        ui.Color.srgb(167, 139, 250, 0.42)
+    } else {
+        p.border_subtle
+    }
+    ui.Style {
+        pad: ui.Insets.xy(10.0, 2.0)
+        corners: .Capsule
+        bg: .Some(p.surface_bg)
+        border_w: 1.0
+        border: .Some(rim_col)
+        hover_border: .Some(p.accent_hi)
+        glass: .Pill
+        glass_rim: .Some(ui.GlassRim { width: 0.5, glow_spread: 4.0, glow: 0.02, sheen: 0.32, corner: 0.3 })
+    }
+}
+
+/// Borderless inner text field sitting seamlessly inside the Capsule Omnibox.
+pub fn omnibox_input_style(p: ThemePalette) -> ui.Style {
+    ui.Style {
+        bg: .Some(ui.Color.clear())
+        border_w: 0.0
+        color: .Some(p.text_primary)
+        caret_ink: .Some(p.accent_hi)
+        font: ui.Font.sized(13.5, 0u8)
+    }
+}
+
+/// Elevated Warm Blue Squircle card (used on blood:// internal pages & Speed Dial tiles).
+pub fn glass_card_style(p: ThemePalette) -> ui.Style {
+    ui.Style {
+        pad: ui.Insets.all(18.0)
+        corners: .Squircle
+        radius: 14.0
+        bg: .Some(p.surface_bg)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+        glass: .Surface
+        glass_rim: .Some(ui.GlassRim { width: 0.6, glow_spread: 5.0, glow: 0.02, sheen: 0.36, corner: 0.3 })
+        shadow_blur: 14.0
+        shadow_dy: 4.0
+        shadow_alpha: if p.dark { 0.30 } else { 0.09 }
+    }
+}
+
+/// Interactive Speed Dial Squircle tile with hover elevation.
+pub fn speed_dial_tile_style(p: ThemePalette) -> ui.Style {
+    ui.Style {
+        pad: ui.Insets.xy(14.0, 12.0)
+        corners: .Squircle
+        radius: 14.0
+        bg: .Some(p.surface_bg)
+        hover_bg: .Some(p.hover_bg)
+        pressed_bg: .Some(p.pressed_bg)
+        border_w: 1.0
+        border: .Some(p.border_subtle)
+        hover_border: .Some(p.border_strong)
+        glass: .Surface
+        glass_rim: .Some(ui.GlassRim { width: 0.5, glow_spread: 4.0, glow: 0.02, sheen: 0.30, corner: 0.25 })
+        shadow_blur: 10.0
+        shadow_dy: 3.0
+        shadow_alpha: if p.dark { 0.22 } else { 0.07 }
+    }
+}
+
+/// Two-layer floating modal/popover panel (`overlay: true`) with Wallace Gaussian drop shadow.
+pub fn floating_overlay_style(p: ThemePalette) -> ui.Style {
+    ui.Style {
+        pad: ui.Insets.all(12.0)
+        corners: .Squircle
+        radius: 14.0
+        bg: .Some(if p.dark { ui.Color.srgb(20, 31, 54, 0.97) } else { ui.Color.srgb(252, 253, 255, 0.98) })
+        border_w: 1.0
+        border: .Some(p.border_strong)
+        glass: .Surface
+        glass_rim: .Some(ui.GlassRim { width: 0.7, glow_spread: 6.0, glow: 0.04, sheen: 0.48, corner: 0.4 })
+        shadow_blur: 24.0
+        shadow_dy: 10.0
+        shadow_alpha: if p.dark { 0.52 } else { 0.20 }
+        overlay: true
+        blocks_input: true
+    }
+}
+
+/// Warm Blue status badge pill (zero crimson defaults).
+pub fn tone_badge_style(p: ThemePalette, accent_col: ui.Color) -> ui.Style {
+    ui.Style {
+        pad: ui.Insets.xy(10.0, 4.0)
+        corners: .Capsule
+        bg: .Some(p.surface_alt)
+        border_w: 1.0
+        border: .Some(accent_col)
+        color: .Some(accent_col)
+        font: ui.Font.sized(12.0, 2u8)
+    }
+}

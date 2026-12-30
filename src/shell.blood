@@ -24,6 +24,12 @@ pub struct BrowserState {
     pub bookmarks: Vec<blue_blood.msg.BookmarkItem>
     pub show_bookmark_bar: bool
     pub dark_mode: bool
+    pub fullscreen: bool
+    pub site_popover_open: bool
+    pub tab_ctx_index: Option<u64>
+    pub autocomplete_open: bool
+    pub autocomplete_items: Vec<blue_blood.commander.CommanderEntry>
+    pub toast_text: str
     pub status_note: str
 }
 
@@ -64,7 +70,13 @@ pub fn BrowserState.new() -> BrowserState {
         bookmarks: default_bookmarks()
         show_bookmark_bar: true
         dark_mode: true
-        status_note: "Ready - Zero-GC Blood 0.0.27 Shell"
+        fullscreen: false
+        site_popover_open: false
+        tab_ctx_index: .None
+        autocomplete_open: false
+        autocomplete_items: []
+        toast_text: ""
+        status_note: "BlueBlood Browser — Zero-GC Warm Blue Edition"
     }
 }
 
@@ -527,6 +539,9 @@ pub fn on_with_net(
             s.status_note = "Opened isolated ${container.label()} tab #$id"
         }
         .SwitchTab { index } => {
+            s.tab_ctx_index = .None
+            s.site_popover_open = false
+            s.autocomplete_open = false
             let was_slept = index < s.tabs.tabs.len() && (s.tabs.tabs[index].status is .Discarded)
             if s.tabs.switch_to(index) {
                 sync_omnibox_from_active(mut s)
@@ -537,6 +552,7 @@ pub fn on_with_net(
             }
         }
         .CloseTab { index } => {
+            s.tab_ctx_index = .None
             if s.tabs.close_tab(index, false) {
                 sync_omnibox_from_active(mut s)
                 s.status_note = "Closed tab (Ctrl+Shift+T to restore)"
@@ -545,6 +561,7 @@ pub fn on_with_net(
             }
         }
         .CloseActiveTab => {
+            s.tab_ctx_index = .None
             let idx = s.tabs.active_index
             if s.tabs.close_tab(idx, false) {
                 sync_omnibox_from_active(mut s)
@@ -554,6 +571,7 @@ pub fn on_with_net(
             }
         }
         .ReopenClosedTab => {
+            s.tab_ctx_index = .None
             if s.tabs.reopen_closed() {
                 sync_omnibox_from_active(mut s)
                 s.status_note = "Restored recently closed tab"
@@ -562,33 +580,40 @@ pub fn on_with_net(
             }
         }
         .DuplicateActiveTab => {
+            s.tab_ctx_index = .None
             let id = s.tabs.duplicate_active()
             sync_omnibox_from_active(mut s)
             s.status_note = "Duplicated into tab #$id"
         }
         .NextTab => {
+            s.tab_ctx_index = .None
             s.tabs.next_tab()
             sync_omnibox_from_active(mut s)
         }
         .PrevTab => {
+            s.tab_ctx_index = .None
             s.tabs.prev_tab()
             sync_omnibox_from_active(mut s)
         }
         .TogglePinActive => {
+            s.tab_ctx_index = .None
             s.tabs.toggle_pin_active()
             let pinned = s.tabs.tabs[s.tabs.active_index].pinned
             s.status_note = if pinned { "Pinned active tab" } else { "Unpinned active tab" }
         }
         .ToggleMuteActive => {
+            s.tab_ctx_index = .None
             s.tabs.toggle_mute_active()
             let muted = s.tabs.tabs[s.tabs.active_index].muted
             s.status_note = if muted { "Muted tab audio" } else { "Unmuted tab audio" }
         }
         .ToggleStripLayout => {
+            s.tab_ctx_index = .None
             s.tabs.toggle_strip_layout()
             s.status_note = "Switched to ${s.tabs.layout.label()}"
         }
         .DiscardTab { index } => {
+            s.tab_ctx_index = .None
             if s.tabs.discard_tab(index) {
                 s.status_note = "Slept background tab (buffer freed)"
             }
@@ -675,8 +700,24 @@ pub fn on_with_net(
         }
         .OmniboxEdited { text } => {
             s.omnibox_text = move text
+            let q = s.omnibox_text.trim()
+            if q.is_empty() || q == s.tabs.active_url() {
+                s.autocomplete_open = false
+                s.autocomplete_items = []
+            } else {
+                s.autocomplete_items = blue_blood.commander.rank_commands(
+                    q,
+                    s.tabs,
+                    s.bookmarks.view_of(),
+                    s.persistent_history.view_of(),
+                )
+                s.autocomplete_open = !s.autocomplete_items.is_empty()
+            }
         }
         .SubmitOmnibox => {
+            s.autocomplete_open = false
+            s.site_popover_open = false
+            s.tab_ctx_index = .None
             let resolved = resolve_with_shields(mut s, s.omnibox_text.clone())
             let idx = s.tabs.active_index
             let sh_on = idx >= s.tabs.tabs.len() || s.tabs.tabs[idx].shields_up
@@ -782,6 +823,8 @@ pub fn on_with_net(
         }
         .ToggleBookmarkActive => {
             toggle_active_bookmark(mut s)
+            s.toast_text = s.status_note.clone()
+            cmds.after(std.time.millis(2200), .DismissToast)
         }
         .ExportBookmarksJson => {
             let exported = blue_blood.storage.bookmarks.export_bookmarks_json(s.bookmarks.view_of())
@@ -862,6 +905,8 @@ pub fn on_with_net(
             }
             let added = s.side_panel.toggle_reading_item(title.clone(), url)
             s.status_note = if added { "Saved to Reading List: $title" } else { "Removed from Reading List: $title" }
+            s.toast_text = s.status_note.clone()
+            cmds.after(std.time.millis(2200), .DismissToast)
         }
         .ToggleSplitView => {
             if !s.split_view.enabled && s.tabs.tabs.len() < 2 {
@@ -1021,6 +1066,51 @@ pub fn on_with_net(
             s.devtools.open_tab(.Source)
             s.status_note = "View Source (Ctrl+U)"
         }
+        .ToggleSiteInfoPopover => {
+            s.site_popover_open = !s.site_popover_open
+            s.tab_ctx_index = .None
+            s.autocomplete_open = false
+        }
+        .OpenTabContextMenu { index } => {
+            if index < s.tabs.tabs.len() {
+                let _ = s.tabs.switch_to(index)
+                sync_omnibox_from_active(mut s)
+                s.tab_ctx_index = .Some(index)
+                s.site_popover_open = false
+                s.autocomplete_open = false
+            }
+        }
+        .CloseAllOverlays => {
+            s.find.open = false
+            s.commander.open = false
+            s.site_popover_open = false
+            s.tab_ctx_index = .None
+            s.autocomplete_open = false
+        }
+        .PickAutocomplete { url } => {
+            s.autocomplete_open = false
+            s.autocomplete_items = []
+            let resolved = resolve_with_shields(mut s, url)
+            let dest = resolved.url.clone()
+            s.tabs.navigate_active(move resolved)
+            sync_omnibox_from_active(mut s)
+            s.status_note = "Navigating to $dest"
+            maybe_dispatch_live_fetch(mut s, mut cmds, false)
+        }
+        .FocusOmnibox => {
+            s.commander.open = false
+            s.site_popover_open = false
+            s.tab_ctx_index = .None
+            cmds.focus(ui.Id.root().child("browser_stack").child("browser_root").child("nav_toolbar").child("omnibox_capsule").child("omnibox"))
+        }
+        .ToggleFullscreen => {
+            s.fullscreen = !s.fullscreen
+            s.toast_text = if s.fullscreen { "Fullscreen ON (Ctrl+Shift+F to exit)" } else { "Exited Fullscreen" }
+            cmds.after(std.time.millis(2200), .DismissToast)
+        }
+        .DismissToast => {
+            s.toast_text = ""
+        }
         .FindQueryEdited { text } => {
             s.find.query = move text
             if s.tabs.active_index < s.tabs.tabs.len() {
@@ -1047,665 +1137,85 @@ pub fn on_with_net(
     }
 }
 
-priv fn format_tab_button_label(tab: blue_blood.tabs.Tab, is_active: bool) -> str {
-    let pin_tag = if tab.pinned { "[P] " } else { "" }
-    let mute_tag = if tab.muted { "[M] " } else { "" }
-    let load_tag = if tab.loading { "[...] " } else { "" }
-    let sleep_tag = if tab.status is .Discarded { "[Zz] " } else { "" }
-    let cont_tag = tab.container.short_tag()
-    let focus_dot = if is_active { "* " } else { "" }
-    "$focus_dot$pin_tag$mute_tag$load_tag$sleep_tag$cont_tag${tab.title}"
-}
-
-priv fn bind_global_shortcuts(mut v: ui.View<blue_blood.msg.Msg>) {
-    v.key(.Enter, ui.Mods {}, .SubmitOmnibox)
-    v.key(.Char { ch: 't' }, ui.Mods { ctrl: true }, .NewTab)
-    v.key(.Char { ch: 't' }, ui.Mods { ctrl: true, shift: true }, .ReopenClosedTab)
-    v.key(.Char { ch: 'w' }, ui.Mods { ctrl: true }, .CloseActiveTab)
-    v.key(.Char { ch: 'r' }, ui.Mods { ctrl: true }, .ReloadActive)
-    v.key(.Char { ch: 'd' }, ui.Mods { ctrl: true }, .ToggleBookmarkActive)
-    v.key(.Char { ch: 'b' }, ui.Mods { ctrl: true }, .ToggleBookmarkBar)
-    v.key(.Char { ch: 'f' }, ui.Mods { ctrl: true }, .ToggleFindBar)
-    v.key(.Char { ch: ' ' }, ui.Mods { ctrl: true }, .ToggleCommander)
-    v.key(.Char { ch: 'k' }, ui.Mods { ctrl: true }, .ToggleCommander)
-    v.key(.Char { ch: 's' }, ui.Mods { ctrl: true, shift: true }, .ToggleSplitView)
-    v.key(.Char { ch: 'p' }, ui.Mods { ctrl: true, shift: true }, .ToggleSidePanel)
-    v.key(.Char { ch: 'i' }, ui.Mods { ctrl: true, shift: true }, .ToggleDevTools)
-    v.key(.Char { ch: 'u' }, ui.Mods { ctrl: true }, .OpenViewSource)
-    v.key(.Char { ch: '=' }, ui.Mods { ctrl: true }, .ZoomIn)
-    v.key(.Char { ch: '+' }, ui.Mods { ctrl: true }, .ZoomIn)
-    v.key(.Char { ch: '-' }, ui.Mods { ctrl: true }, .ZoomOut)
-    v.key(.Char { ch: '0' }, ui.Mods { ctrl: true }, .ZoomReset)
-    v.key(.Escape, ui.Mods {}, .CloseFindBar)
-    v.key(.Tab, ui.Mods { ctrl: true }, .NextTab)
-    v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .PrevTab)
-    v.key(.Left, ui.Mods { opt: true }, .GoBack)
-    v.key(.Right, ui.Mods { opt: true }, .GoForward)
-    v.key(.Home, ui.Mods { opt: true }, .GoHome)
-    v.key(.Char { ch: 'q' }, ui.Mods { ctrl: true }, .QuitApp)
-}
-
-priv fn draw_tab_items(s: BrowserState, vertical: bool, mut v: ui.View<blue_blood.msg.Msg>) {
-    let theme = s.theme()
-    for i in 0..s.tabs.tabs.len() {
-        let is_active = i == s.tabs.active_index
-        let lbl = format_tab_button_label(s.tabs.tabs[i], is_active)
-        let kind: ui.kit.ButtonKind = if is_active { .Primary } else { .Secondary }
-        let dot_style = v.style(ui.Style {
-            bg: .Some(blue_blood.containers.accent_color(s.tabs.tabs[i].container))
-            radius: 3.0
-        })
-        v.row("tab_cell_$i", ui.Box {
-            w: if vertical { .Fill } else { .Hug }
-            gap: 4.0
-            align: .Center
-        }) { mut v =>
-            v.rect("tab_dot_$i", ui.Box { style: dot_style, w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 16.0 } })
-            ui.kit.button(
-                mut v,
-                "tab_pick_$i",
-                lbl,
-                ui.kit.ButtonStyle { kind, size: .Sm, fill: vertical },
-                theme,
-                .SwitchTab { index: i },
-            )
-            if !s.tabs.tabs[i].pinned {
-                ui.kit.button(
-                    mut v,
-                    "tab_x_$i",
-                    "x",
-                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                    theme,
-                    .CloseTab { index: i },
-                )
-            }
-        }
-    }
-    ui.kit.button(
-        mut v,
-        "new_tab_btn",
-        "+ New",
-        ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: vertical },
-        theme,
-        .NewTab,
-    )
-}
-
-priv fn draw_toolbar(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
-    let theme = s.theme()
-    let active_idx = s.tabs.active_index
-    let shields_up = active_idx < s.tabs.tabs.len() && s.tabs.tabs[active_idx].shields_up
-    let starred = s.is_active_bookmarked()
-
-    let bar_style = v.style(ui.Style {
-        pad: ui.Insets.xy(10.0, 8.0)
-        bg: .Some(if s.dark_mode { ui.Color.srgb(20, 24, 33, 1.0) } else { ui.Color.srgb(238, 241, 246, 1.0) })
-    })
-
-    v.row("nav_toolbar", ui.Box { style: bar_style, gap: 6.0, align: .Center }) { mut v =>
-        ui.kit.button(
-            mut v,
-            "btn_back",
-            "<",
-            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: !s.tabs.can_go_back() },
-            theme,
-            .GoBack,
-        )
-        ui.kit.button(
-            mut v,
-            "btn_fwd",
-            ">",
-            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: !s.tabs.can_go_forward() },
-            theme,
-            .GoForward,
-        )
-        ui.kit.button(
-            mut v,
-            "btn_reload",
-            "Reload",
-            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
-            theme,
-            .ReloadActive,
-        )
-        ui.kit.button(
-            mut v,
-            "btn_home",
-            "Home",
-            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
-            theme,
-            .GoHome,
-        )
-
-        v.field(
-            "omnibox",
-            "Search or enter address...",
-            s.omnibox_text,
-            ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 } },
-        ) { move next => blue_blood.msg.Msg.OmniboxEdited { text: move next } }
-
-        ui.kit.button(
-            mut v,
-            "btn_go",
-            "Go",
-            ui.kit.ButtonStyle { kind: .Primary, size: .Sm },
-            theme,
-            .SubmitOmnibox,
-        )
-        ui.kit.button(
-            mut v,
-            "btn_star",
-            if starred { "Starred" } else { "Star" },
-            ui.kit.ButtonStyle { kind: if starred { .Primary } else { .Ghost }, size: .Sm },
-            theme,
-            .ToggleBookmarkActive,
-        )
-        ui.kit.button(
-            mut v,
-            "btn_shields",
-            if shields_up { "Shields" } else { "Shields OFF" },
-            ui.kit.ButtonStyle { kind: if shields_up { .Secondary } else { .Danger }, size: .Sm },
-            theme,
-            .ToggleShieldsActive,
-        )
-        ui.kit.button(
-            mut v,
-            "btn_split",
-            if s.split_view.enabled { "Split: ON" } else { "Split" },
-            ui.kit.ButtonStyle { kind: if s.split_view.enabled { .Primary } else { .Ghost }, size: .Sm },
-            theme,
-            .ToggleSplitView,
-        )
-        ui.kit.button(
-            mut v,
-            "btn_panel",
-            if s.side_panel.open { "Panel: ON" } else { "Panel" },
-            ui.kit.ButtonStyle { kind: if s.side_panel.open { .Primary } else { .Ghost }, size: .Sm },
-            theme,
-            .ToggleSidePanel,
-        )
-    }
-}
-
-priv fn draw_loading_progress_bar(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
-    let idx = s.tabs.active_index
-    if idx >= s.tabs.tabs.len() || !s.tabs.tabs[idx].loading {
-        return
-    }
-    let raw_p = s.tabs.tabs[idx].loading_progress
-    let clamped = if raw_p < 0.08 { 0.08 } else if raw_p > 1.0 { 1.0 } else { raw_p }
-    let fill_pt = clamped * 1280.0
-    let track_style = v.style(ui.Style {
-        bg: .Some(if s.dark_mode { ui.Color.srgb(24, 30, 44, 1.0) } else { ui.Color.srgb(222, 228, 238, 1.0) })
-    })
-    let fill_style = v.style(ui.Style {
-        bg: .Some(blue_blood.containers.accent_color(s.tabs.tabs[idx].container))
-    })
-    v.row("top_load_track", ui.Box { style: track_style, w: .Fill, h: .Fixed { pt: 3.0 } }) { mut v =>
-        v.rect("top_load_fill", ui.Box { style: fill_style, w: .Fixed { pt: fill_pt }, h: .Fixed { pt: 3.0 } })
-    }
-}
-
-priv fn draw_bookmark_bar(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
-    if !s.show_bookmark_bar {
-        return
-    }
-    let theme = s.theme()
-    let bm_style = v.style(ui.Style {
-        pad: ui.Insets.xy(10.0, 4.0)
-        bg: .Some(if s.dark_mode { ui.Color.srgb(16, 19, 27, 1.0) } else { ui.Color.srgb(245, 247, 250, 1.0) })
-    })
-    v.row("bookmark_bar", ui.Box { style: bm_style, gap: 6.0, align: .Center }) { mut v =>
-        for i in 0..s.bookmarks.len() {
-            let target = s.bookmarks[i].url.clone()
-            ui.kit.button(
-                mut v,
-                "bm_chip_$i",
-                s.bookmarks[i].title,
-                ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                theme,
-                .QuickNavigate { raw: target },
-            )
-        }
-    }
-}
-
-priv fn draw_side_panel(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
-    if !s.side_panel.open {
-        return
-    }
-    let theme = s.theme()
-    let active_idx = s.tabs.active_index
-    let pinned = active_idx < s.tabs.tabs.len() && s.tabs.tabs[active_idx].pinned
-    let canvas_on = active_idx < s.tabs.tabs.len() && s.tabs.tabs[active_idx].canvas_view
-    let panel_style = v.style(ui.Style {
-        pad: ui.Insets.all(10.0)
-        bg: .Some(if s.dark_mode { ui.Color.srgb(16, 20, 29, 1.0) } else { ui.Color.srgb(236, 240, 246, 1.0) })
-    })
-    v.col("side_panel_rail", ui.Box { style: panel_style, w: .Fixed { pt: 268.0 }, h: .Fill, gap: 8.0 }) { mut v =>
-        v.row("sp_tabs", ui.Box { gap: 4.0 }) { mut v =>
-            ui.kit.button(
-                mut v,
-                "sp_t_bm",
-                "Marks",
-                ui.kit.ButtonStyle { kind: if s.side_panel.active_tab is .Bookmarks { .Primary } else { .Ghost }, size: .Sm },
-                theme,
-                .SelectSidePanelTab { tab: .Bookmarks },
-            )
-            ui.kit.button(
-                mut v,
-                "sp_t_rl",
-                "Read",
-                ui.kit.ButtonStyle { kind: if s.side_panel.active_tab is .ReadingList { .Primary } else { .Ghost }, size: .Sm },
-                theme,
-                .SelectSidePanelTab { tab: .ReadingList },
-            )
-            ui.kit.button(
-                mut v,
-                "sp_t_h",
-                "Hist",
-                ui.kit.ButtonStyle { kind: if s.side_panel.active_tab is .History { .Primary } else { .Ghost }, size: .Sm },
-                theme,
-                .SelectSidePanelTab { tab: .History },
-            )
-            ui.kit.button(
-                mut v,
-                "sp_t_c",
-                "Tools",
-                ui.kit.ButtonStyle { kind: if s.side_panel.active_tab is .Shields { .Primary } else { .Ghost }, size: .Sm },
-                theme,
-                .SelectSidePanelTab { tab: .Shields },
-            )
-        }
-        match s.side_panel.active_tab {
-            .Bookmarks => {
-                v.label("Bookmarks (${s.bookmarks.len()})")
-                for i in 0..s.bookmarks.len() {
-                    let target = s.bookmarks[i].url.clone()
-                    ui.kit.button(
-                        mut v,
-                        "sp_bm_$i",
-                        s.bookmarks[i].title,
-                        ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true },
-                        theme,
-                        .QuickNavigate { raw: target },
-                    )
-                }
-            }
-            .ReadingList => {
-                v.label("Reading List (${s.side_panel.reading_list.len()})")
-                ui.kit.button(
-                    mut v,
-                    "sp_rl_add",
-                    "Save / Remove Current Tab",
-                    ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true },
-                    theme,
-                    .ToggleReadingListActive,
-                )
-                for i in 0..s.side_panel.reading_list.len() {
-                    let target = s.side_panel.reading_list[i].url.clone()
-                    ui.kit.button(
-                        mut v,
-                        "sp_rl_$i",
-                        s.side_panel.reading_list[i].title,
-                        ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true },
-                        theme,
-                        .QuickNavigate { raw: target },
-                    )
-                }
-            }
-            .History => {
-                v.label("Tab History")
-                if active_idx < s.tabs.tabs.len() {
-                    let nav = s.tabs.tabs[active_idx].nav_stack
-                    for i in 0..nav.len() {
-                        let target = nav[i].url.clone()
-                        ui.kit.button(
-                            mut v,
-                            "sp_hist_$i",
-                            nav[i].title,
-                            ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true },
-                            theme,
-                            .QuickNavigate { raw: target },
-                        )
-                    }
-                }
-            }
-            .Shields => {
-                v.label("Browser Controls & Tools")
-                ui.kit.button(
-                    mut v,
-                    "sp_pin",
-                    if pinned { "Unpin Tab" } else { "Pin Tab" },
-                    ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true },
-                    theme,
-                    .TogglePinActive,
-                )
-                ui.kit.button(
-                    mut v,
-                    "sp_find",
-                    "Find in Page (Ctrl+F)",
-                    ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true },
-                    theme,
-                    .ToggleFindBar,
-                )
-                ui.kit.button(
-                    mut v,
-                    "sp_canvas",
-                    if canvas_on { "Hide CSS Layout Canvas" } else { "Inspect CSS Canvas" },
-                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true },
-                    theme,
-                    .ToggleLayoutCanvasView,
-                )
-                ui.kit.button(
-                    mut v,
-                    "sp_cont",
-                    "Next Tab: ${s.next_container.label()}",
-                    ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true },
-                    theme,
-                    .CycleNewTabContainer,
-                )
-                ui.kit.button(
-                    mut v,
-                    "sp_eng",
-                    "Search: ${s.search_engine.label()}",
-                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true },
-                    theme,
-                    .CycleSearchEngine,
-                )
-                ui.kit.button(
-                    mut v,
-                    "sp_strip",
-                    if s.tabs.layout is .Horizontal { "Switch to Vertical Tabs" } else { "Switch to Horizontal Tabs" },
-                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true },
-                    theme,
-                    .ToggleStripLayout,
-                )
-                ui.kit.button(
-                    mut v,
-                    "sp_theme",
-                    if s.dark_mode { "Switch to Light Theme" } else { "Switch to Dark Theme" },
-                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true },
-                    theme,
-                    .ToggleTheme,
-                )
-                ui.kit.button(
-                    mut v,
-                    "sp_reopen",
-                    "Reopen Closed (${s.tabs.closed_tabs.len()})",
-                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true, disabled: s.tabs.closed_tabs.is_empty() },
-                    theme,
-                    .ReopenClosedTab,
-                )
-            }
-        }
-    }
-}
-
-priv fn draw_commander_palette(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
-    if !s.commander.open {
-        return
-    }
-    let theme = s.theme()
-    let pal_style = v.style(ui.Style {
-        pad: ui.Insets.xy(14.0, 10.0)
-        bg: .Some(if s.dark_mode { ui.Color.srgb(22, 27, 40, 1.0) } else { ui.Color.srgb(240, 244, 250, 1.0) })
-        border_w: 1.0
-        border: .Some(if s.dark_mode { ui.Color.srgb(66, 98, 168, 1.0) } else { ui.Color.srgb(150, 175, 220, 1.0) })
-    })
-    v.col("commander_palette", ui.Box { style: pal_style, gap: 6.0 }) { mut v =>
-        v.row("cmd_head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.label("Commander:")
-            v.field(
-                "cmd_input",
-                "Jump to tab, bookmark, history, or run command...",
-                s.commander.query,
-                ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 } },
-            ) { move next => blue_blood.msg.Msg.CommanderQueryEdited { text: move next } }
-            ui.kit.button(
-                mut v,
-                "cmd_close",
-                "Esc",
-                ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                theme,
-                .CloseCommander,
-            )
-        }
-        let lim = if s.commander.results.len() > 8 { 8 } else { s.commander.results.len() }
-        for i in 0..lim {
-            let row = s.commander.results[i]
-            ui.kit.button(
-                mut v,
-                "cmd_row_$i",
-                "[${row.category}] ${row.title} — ${row.subtitle}",
-                ui.kit.ButtonStyle { kind: if i == 0 { .Secondary } else { .Ghost }, size: .Sm, fill: true },
-                theme,
-                .ExecuteCommander { index: i },
-            )
-        }
-    }
-}
-
-priv fn draw_find_bar(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
-    if !s.find.open {
-        return
-    }
-    let theme = s.theme()
-    let find_style = v.style(ui.Style {
-        pad: ui.Insets.xy(10.0, 5.0)
-        bg: .Some(if s.dark_mode { ui.Color.srgb(24, 29, 41, 1.0) } else { ui.Color.srgb(236, 240, 248, 1.0) })
-    })
-    v.row("find_bar", ui.Box { style: find_style, gap: 8.0, align: .Center }) { mut v =>
-        v.label("Find:")
-        v.field(
-            "find_input",
-            "Search text in page...",
-            s.find.query,
-            ui.FieldSpec { w: .Fixed { pt: 280.0 }, h: .Fixed { pt: 28.0 } },
-        ) { move next => blue_blood.msg.Msg.FindQueryEdited { text: move next } }
-        ui.kit.badge(mut v, "find_badge", s.find.summary(), .Accent, theme)
-        ui.kit.button(
-            mut v,
-            "find_prev_btn",
-            "Prev",
-            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: s.find.matched_blocks.is_empty() },
-            theme,
-            .FindPrev,
-        )
-        ui.kit.button(
-            mut v,
-            "find_next_btn",
-            "Next",
-            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: s.find.matched_blocks.is_empty() },
-            theme,
-            .FindNext,
-        )
-        ui.kit.button(
-            mut v,
-            "find_close_btn",
-            "Close",
-            ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-            theme,
-            .CloseFindBar,
-        )
-    }
-}
-
-priv fn draw_devtools_drawer(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
-    if !s.devtools.open {
-        return
-    }
-    let theme = s.theme()
-    let drawer_st = v.style(ui.Style {
-        pad: ui.Insets.xy(12.0, 8.0)
-        bg: .Some(if s.dark_mode { ui.Color.srgb(15, 19, 28, 1.0) } else { ui.Color.srgb(236, 240, 248, 1.0) })
-        border_w: 1.0
-        border: .Some(if s.dark_mode { ui.Color.srgb(44, 56, 80, 1.0) } else { ui.Color.srgb(190, 200, 218, 1.0) })
-    })
-    v.col("devtools_drawer", ui.Box { style: drawer_st, w: .Fill, h: .Fixed { pt: 220.0 }, gap: 6.0 }) { mut v =>
-        v.row("dt_bar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-            ui.kit.button(
-                mut v,
-                "dt_el",
-                "Elements",
-                ui.kit.ButtonStyle { kind: if s.devtools.active_tab is .Elements { .Primary } else { .Ghost }, size: .Sm },
-                theme,
-                .SelectDevToolsTab { tab: .Elements },
-            )
-            ui.kit.button(
-                mut v,
-                "dt_net",
-                "Network (${s.devtools.network_log.len()})",
-                ui.kit.ButtonStyle { kind: if s.devtools.active_tab is .Network { .Primary } else { .Ghost }, size: .Sm },
-                theme,
-                .SelectDevToolsTab { tab: .Network },
-            )
-            ui.kit.button(
-                mut v,
-                "dt_src",
-                "Source (Ctrl+U)",
-                ui.kit.ButtonStyle { kind: if s.devtools.active_tab is .Source { .Primary } else { .Ghost }, size: .Sm },
-                theme,
-                .SelectDevToolsTab { tab: .Source },
-            )
-            ui.kit.button(
-                mut v,
-                "dt_close",
-                "Close",
-                ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
-                theme,
-                .ToggleDevTools,
-            )
-        }
-        v.scroll("dt_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
-            let idx = s.tabs.active_index
-            match s.devtools.active_tab {
-                .Elements => {
-                    if idx < s.tabs.tabs.len() {
-                        let rows = blue_blood.devtools.inspector.summarize_dom_elements(
-                            s.tabs.tabs[idx].dom,
-                            s.tabs.tabs[idx].styles,
-                            24,
-                        )
-                        v.label("DOM: ${s.tabs.tabs[idx].dom.node_count()} nodes | CSS Rules: ${s.tabs.tabs[idx].styles.rule_count} | Layout Boxes: ${s.tabs.tabs[idx].layout.boxes.len()} | Cosmetic Ads Hidden: ${s.tabs.tabs[idx].styles.cosmetic_hidden_count}")
-                        for i in 0..rows.len() {
-                            v.label(rows[i])
-                        }
-                    }
-                }
-                .Network => {
-                    if s.devtools.network_log.is_empty() {
-                        v.label("No network or Shields events logged yet.")
-                    } else {
-                        for i in 0..s.devtools.network_log.len() {
-                            let e = s.devtools.network_log[i]
-                            let tag = if e.blocked_by_shields { "BLOCKED_BY_SHIELDS" } else { "HTTP ${e.status}" }
-                            v.label("[$tag | ${e.bytes} B | ${e.encoding}] ${e.url}")
-                        }
-                    }
-                }
-                .Source => {
-                    if idx < s.tabs.tabs.len() {
-                        let src = if s.tabs.tabs[idx].raw_html.is_empty() {
-                            s.tabs.tabs[idx].page_buffer
-                        } else {
-                            s.tabs.tabs[idx].raw_html
-                        }
-                        let hl = blue_blood.devtools.inspector.highlight_source_lines(src, 48)
-                        for i in 0..hl.len() {
-                            let st = v.style(ui.Style {
-                                font: ui.Font.sized(12.0, 4u8)
-                                color: .Some(blue_blood.devtools.inspector.tone_color(hl[i].primary_tone, s.dark_mode))
-                            })
-                            v.text("dt_src_$i", "${hl[i].line_no}: ${hl[i].text}", st)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-priv fn draw_status_footer(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
-    let counts = s.tabs.counts()
-    let foot_style = v.style(ui.Style {
-        pad: ui.Insets.xy(10.0, 4.0)
-        bg: .Some(if s.dark_mode { ui.Color.srgb(14, 17, 24, 1.0) } else { ui.Color.srgb(232, 236, 242, 1.0) })
-    })
-    v.row("status_footer", ui.Box { style: foot_style, justify: .SpaceBetween, align: .Center }) { mut v =>
-        v.label(s.status_note)
-        v.label("${s.tabs.tabs.len()} tabs (${counts.discarded} slept) | Auto-Sleep: ${s.discarder.preset.label()}")
-    }
-}
-
-/// Declarative root frame renderer for Blue Blood's native Linux window.
+/// Declarative root frame renderer for BlueBlood Browser's Warm Blue Linux GPU shell.
 pub fn draw(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
-    bind_global_shortcuts(mut v)
-    let root_bg = v.style(ui.Style {
-        bg: .Some(if s.dark_mode { ui.Color.srgb(11, 14, 20, 1.0) } else { ui.Color.srgb(250, 251, 253, 1.0) })
-    })
+    blue_blood.chrome.bind_global_shortcuts(mut v)
+    let p = blue_blood.theme.tokens.ThemePalette.of(s.dark_mode)
+    let root_bg = v.style(ui.Style { bg: .Some(p.canvas_bg) })
+    let page_bg = v.style(ui.Style { bg: .Some(p.page_bg) })
 
-    v.col("browser_root", ui.Box { style: root_bg, w: .Fill, h: .Fill }) { mut v =>
-        if s.tabs.layout is .Horizontal {
-            let strip_style = v.style(ui.Style {
-                pad: ui.Insets.xy(8.0, 6.0)
-                bg: .Some(if s.dark_mode { ui.Color.srgb(13, 16, 23, 1.0) } else { ui.Color.srgb(228, 233, 240, 1.0) })
-            })
-            v.row("horiz_tab_strip", ui.Box { style: strip_style, gap: 6.0, align: .Center }) { mut v =>
-                draw_tab_items(s, false, mut v)
+    v.stack("browser_stack", ui.Box { style: root_bg, w: .Fill, h: .Fill }) { mut v =>
+        v.col("browser_root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if !s.fullscreen {
+                if s.tabs.layout is .Horizontal {
+                    let strip_st = v.style(ui.Style {
+                        pad: ui.Insets { left: 10.0, top: 6.0, right: 10.0, bottom: 0.0 }
+                        bg: .Some(p.canvas_bg)
+                    })
+                    v.row("horiz_tab_strip", ui.Box { style: strip_st, gap: 6.0, align: .End }) { mut v =>
+                        blue_blood.chrome.draw_tab_items(s, false, mut v)
+                    }
+                }
+                blue_blood.chrome.draw_toolbar(s, mut v)
+                blue_blood.chrome.draw_loading_progress_bar(s, mut v)
+                blue_blood.chrome.draw_bookmark_bar(s, mut v)
+            }
+
+            blue_blood.chrome.draw_find_bar(s, mut v)
+
+            v.row("workspace_area", ui.Box { style: page_bg, w: .Fill, h: .Fill }) { mut v =>
+                if !s.fullscreen && (s.tabs.layout is .Vertical) {
+                    let side_st = v.style(ui.Style {
+                        pad: ui.Insets.all(8.0)
+                        bg: .Some(p.canvas_bg)
+                        border_w: 1.0
+                        border: .Some(p.border_subtle)
+                    })
+                    v.col("vert_tab_strip", ui.Box {
+                        style: side_st
+                        w: .Fixed { pt: 236.0 }
+                        h: .Fill
+                        gap: 6.0
+                    }) { mut v =>
+                        blue_blood.chrome.draw_tab_items(s, true, mut v)
+                    }
+                }
+
+                v.scroll("viewport_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    blue_blood.webui.draw_viewport(
+                        s.tabs,
+                        s.discarder,
+                        s.https_upgrader,
+                        s.blocker,
+                        s.http_cache,
+                        s.media_cache,
+                        s.find,
+                        s.bookmarks.view_of(),
+                        s.persistent_history.view_of(),
+                        s.downloads.view_of(),
+                        s.search_engine,
+                        s.theme(),
+                        mut v,
+                    )
+                }
+
+                if s.split_view.resolve_secondary_index(s.tabs) is .Some(sec_idx) {
+                    let split_div = v.style(ui.Style { bg: .Some(p.border_subtle) })
+                    v.rect("split_div", ui.Box { style: split_div, w: .Fixed { pt: 1.0 }, h: .Fill })
+                    v.scroll("split_secondary_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        blue_blood.webui.draw_split_secondary(s.tabs.tabs[sec_idx], sec_idx, s.theme(), mut v)
+                    }
+                }
+
+                blue_blood.chrome.draw_side_panel(s, mut v)
+            }
+
+            blue_blood.chrome.draw_devtools_drawer(s, mut v)
+            if !s.fullscreen {
+                blue_blood.chrome.draw_status_footer(s, mut v)
             }
         }
 
-        draw_toolbar(s, mut v)
-        draw_loading_progress_bar(s, mut v)
-        draw_bookmark_bar(s, mut v)
-        draw_commander_palette(s, mut v)
-        draw_find_bar(s, mut v)
-
-        v.row("workspace_area", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            if s.tabs.layout is .Vertical {
-                let side_style = v.style(ui.Style {
-                    pad: ui.Insets.all(8.0)
-                    bg: .Some(if s.dark_mode { ui.Color.srgb(15, 18, 26, 1.0) } else { ui.Color.srgb(233, 237, 244, 1.0) })
-                })
-                v.col("vert_tab_strip", ui.Box {
-                    style: side_style
-                    w: .Fixed { pt: 230.0 }
-                    h: .Fill
-                    gap: 6.0
-                }) { mut v =>
-                    draw_tab_items(s, true, mut v)
-                }
-            }
-
-            let content_pad = v.style(ui.Style { pad: ui.Insets.all(16.0) })
-            v.scroll("viewport_scroll", ui.Box { style: content_pad, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
-                blue_blood.webui.draw_viewport(
-                    s.tabs,
-                    s.discarder,
-                    s.https_upgrader,
-                    s.blocker,
-                    s.http_cache,
-                    s.media_cache,
-                    s.find,
-                    s.bookmarks.view_of(),
-                    s.persistent_history.view_of(),
-                    s.downloads.view_of(),
-                    s.search_engine,
-                    s.theme(),
-                    mut v,
-                )
-            }
-
-            if s.split_view.resolve_secondary_index(s.tabs) is .Some(sec_idx) {
-                v.scroll("split_secondary_scroll", ui.Box { style: content_pad, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
-                    blue_blood.webui.draw_split_secondary(s.tabs.tabs[sec_idx], sec_idx, s.theme(), mut v)
-                }
-            }
-
-            draw_side_panel(s, mut v)
-        }
-
-        draw_devtools_drawer(s, mut v)
-        draw_status_footer(s, mut v)
+        blue_blood.chrome.draw_floating_overlays(s, mut v)
     }
 }
