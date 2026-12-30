@@ -89,3 +89,46 @@ pub fn bench_fuzzy_commander_rank(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+/// Benchmark Phase 10 CSS `:root` `var(--*)` + `rgba()` + `sr-only` cascade.
+pub fn bench_css_var_and_sr_only(mut b: std.perf.Bencher) -> u64 {
+    let html: [u8] = """
+<html>
+  <head><style>:root { --accent: #5ca8ff; --bg: rgba(23, 35, 60, 0.9); } .box { color: var(--accent); background: var(--bg); padding: 12px 24px; max-width: 880px; }</style></head>
+  <body><a class="sr-only" href="#m">Skip</a><div class="box"><p>BlueBlood v1.0</p></div></body>
+</html>
+"""
+    let dom = blue_blood.dom.html_parser.parse_html(html, "https://blood-lang.org/css")
+    let acc: u64 = 0u64
+    while b.step() {
+        let sheet = blue_blood.css.parser.parse_dom_stylesheets(dom)
+        let st = blue_blood.css.cascade.resolve_styles(
+            dom,
+            sheet,
+            blue_blood.css.cascade.CascadeOptions { shields_up: true, dark_mode: true },
+        )
+        acc = acc.wrapping_add(st.styles.len())
+    }
+    acc
+}
+
+/// Benchmark Phase 10 HTML `<form>` GET query percent-encoding.
+pub fn bench_html_form_get_encode(mut b: std.perf.Bencher) -> u64 {
+    let html: [u8] = """
+<html><body><form id="f" action="/search"><input id="q" name="q" value="blue blood"><input type="hidden" name="lang" value="en"></form></body></html>
+"""
+    let dom = blue_blood.dom.html_parser.parse_html(html, "https://blood-lang.org/")
+    let f_id: u32 = 0
+    let q_id: u32 = 0
+    for i in 0..dom.nodes.len() {
+        if dom.nodes[i].id_attr == "f" { f_id = i.to_u32() }
+        if dom.nodes[i].id_attr == "q" { q_id = i.to_u32() }
+    }
+    let inputs: [(u32, str); 1] = [(q_id, "pure blood browser & fast")]
+    let acc: u64 = 0u64
+    while b.step() {
+        let url = blue_blood.render.page_view.build_form_get_url(dom, f_id, inputs)
+        acc = acc.wrapping_add(url.len())
+    }
+    acc
+}
