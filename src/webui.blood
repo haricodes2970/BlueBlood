@@ -361,6 +361,14 @@ priv fn draw_shortcuts_page(theme: ui.tokens.Theme, mut v: ui.View<blue_blood.ms
                 ui.kit.kbd(mut v, "k_cq", "Ctrl+Q", theme)
                 v.label("Quit Blue Blood")
             }
+            v.row("kr_5", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                ui.kit.kbd(mut v, "k_zi", "Ctrl+=", theme)
+                v.label("Zoom In")
+                ui.kit.kbd(mut v, "k_zo", "Ctrl+-", theme)
+                v.label("Zoom Out")
+                ui.kit.kbd(mut v, "k_zr", "Ctrl+0", theme)
+                v.label("Reset Zoom (100%)")
+            }
         }
     }
 }
@@ -378,7 +386,7 @@ priv fn draw_about_or_downloads(
     let sub = if route is .Downloads {
         "Streaming SHA-256 verified downloads wire in Phase 6 (bsqlite + ui.desktop)."
     } else {
-        "Blue Blood v0.3.0 (Phase 3 HTML5 Arena DOM & Speedreader) | Blood 0.0.27 | Linux x86_64 Native pkg/ui | Zero-GC"
+        "Blue Blood v0.4.0 (Phase 4 CSS Cascade, Box/Flex Layout & Paint) | Blood 0.0.27 | Linux x86_64 Native pkg/ui | Zero-GC"
     }
     ui.kit.card_titled(mut v, "about_card", heading, sub, .Elevated, theme) { mut v =>
         v.col("about_body", ui.Box { gap: 6.0 }) { mut v =>
@@ -406,22 +414,24 @@ priv fn draw_external_viewport(
     let mode_tag = if active_tab.reader_mode { "Speedreader" } else { "Document" }
     let doc = active_tab.doc_view
     let active_match_idx = find_state.active_block_index()
+    let z = blue_blood.layout.box_tree.clamp_zoom(active_tab.zoom)
+    let zoom_pct = (z * 100.0 + 0.5).to_u64()
 
     // Hoist semantic typography and card styles once per frame outside the block loop.
     let h1_style = v.style(ui.Style {
-        font: ui.Font.sized(24.0, 3u8)
+        font: ui.Font.sized(24.0 * z, 3u8)
         color: .Some(if dark { ui.Color.srgb(245, 248, 255, 1.0) } else { ui.Color.srgb(15, 20, 30, 1.0) })
     })
     let h2_style = v.style(ui.Style {
-        font: ui.Font.sized(19.0, 2u8)
+        font: ui.Font.sized(19.0 * z, 2u8)
         color: .Some(if dark { ui.Color.srgb(225, 234, 248, 1.0) } else { ui.Color.srgb(24, 34, 48, 1.0) })
     })
     let h3_style = v.style(ui.Style {
-        font: ui.Font.sized(16.0, 2u8)
+        font: ui.Font.sized(16.0 * z, 2u8)
         color: .Some(if dark { ui.Color.srgb(198, 212, 235, 1.0) } else { ui.Color.srgb(35, 48, 68, 1.0) })
     })
     let body_style = v.style(ui.Style {
-        font: ui.Font.sized(14.0, 0u8)
+        font: ui.Font.sized(14.0 * z, 0u8)
         color: .Some(if dark { ui.Color.srgb(212, 219, 232, 1.0) } else { ui.Color.srgb(32, 38, 48, 1.0) })
     })
     let code_box_style = v.style(ui.Style {
@@ -432,8 +442,14 @@ priv fn draw_external_viewport(
         border: .Some(if dark { ui.Color.srgb(42, 52, 72, 1.0) } else { ui.Color.srgb(200, 210, 224, 1.0) })
     })
     let code_text_style = v.style(ui.Style {
-        font: ui.Font.sized(13.0, 4u8)
+        font: ui.Font.sized(13.0 * z, 4u8)
         color: .Some(if dark { ui.Color.srgb(148, 226, 213, 1.0) } else { ui.Color.srgb(22, 88, 76, 1.0) })
+    })
+    let canvas_frame_style = v.style(ui.Style {
+        radius: 6.0
+        bg: .Some(if dark { ui.Color.srgb(14, 18, 28, 1.0) } else { ui.Color.srgb(248, 250, 252, 1.0) })
+        border_w: 1.0
+        border: .Some(if dark { ui.Color.srgb(52, 66, 92, 1.0) } else { ui.Color.srgb(185, 198, 218, 1.0) })
     })
     let quote_box_style = v.style(ui.Style {
         pad: ui.Insets.xy(14.0, 8.0)
@@ -497,6 +513,52 @@ priv fn draw_external_viewport(
                     theme,
                     .ToggleFindBar,
                 )
+                ui.kit.button(
+                    mut v,
+                    "ext_canvas_btn",
+                    if active_tab.canvas_view { "CSS Canvas: ON" } else { "CSS Canvas" },
+                    ui.kit.ButtonStyle { kind: if active_tab.canvas_view { .Primary } else { .Ghost }, size: .Sm },
+                    theme,
+                    .ToggleLayoutCanvasView,
+                )
+                ui.kit.button(
+                    mut v,
+                    "ext_zoom_out",
+                    "-",
+                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+                    theme,
+                    .ZoomOut,
+                )
+                ui.kit.button(
+                    mut v,
+                    "ext_zoom_reset",
+                    "$zoom_pct%",
+                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+                    theme,
+                    .ZoomReset,
+                )
+                ui.kit.button(
+                    mut v,
+                    "ext_zoom_in",
+                    "+",
+                    ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+                    theme,
+                    .ZoomIn,
+                )
+            }
+
+            if active_tab.canvas_view && !active_tab.layout.boxes.is_empty() {
+                let dl = blue_blood.paint.display_list.build_display_list(active_tab.layout, 0.0, 360.0)
+                let cmd_count = dl.cmds.len()
+                let culled_count = dl.culled_count
+                v.label("GPU DisplayList Preview (960x360 @ $zoom_pct%): $cmd_count paint cmds | $culled_count offscreen boxes culled | Cosmetic ads hidden: ${active_tab.styles.cosmetic_hidden_count}")
+                v.canvas_static_styled(
+                    "css_layout_canvas",
+                    ui.Size { w: 960.0, h: 360.0 },
+                    canvas_frame_style,
+                ) { mut ctx =>
+                    blue_blood.paint.display_list.paint_to_canvas(dl, mut ctx, 960.0, 360.0)
+                }
             }
 
             if active_tab.reader_mode && doc.stripped_boilerplate > 0 {

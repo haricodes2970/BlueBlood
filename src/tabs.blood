@@ -45,6 +45,7 @@ pub struct Tab {
     pub muted: bool
     pub loading: bool
     pub reader_mode: bool
+    pub canvas_view: bool
     pub zoom: f32
     pub shields_up: bool
     pub shields_blocked: u64
@@ -172,6 +173,7 @@ priv fn make_tab(id: u64, move resolved: blue_blood.url_util.ResolvedInput, cont
         muted: false
         loading: false
         reader_mode: false
+        canvas_view: false
         zoom: 1.0
         shields_up: true
         shields_blocked: blocked_init
@@ -396,6 +398,7 @@ pub fn TabManager.reopen_closed(mut mgr: TabManager) -> bool {
         muted: false
         loading: false
         reader_mode: false
+        canvas_view: false
         zoom: 1.0
         shields_up: last.shields_up
         shields_blocked: 0

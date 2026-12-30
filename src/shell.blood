@@ -583,6 +583,64 @@ pub fn on_with_net(
                 }
             }
         }
+        .ToggleLayoutCanvasView => {
+            let idx = s.tabs.active_index
+            if idx < s.tabs.tabs.len() {
+                let next_cv = !s.tabs.tabs[idx].canvas_view
+                s.tabs.tabs[idx].canvas_view = next_cv
+                s.status_note = if next_cv {
+                    "CSS Box/Flex GPU Canvas Preview ON"
+                } else {
+                    "CSS Box/Flex GPU Canvas Preview OFF"
+                }
+            }
+        }
+        .ZoomIn => {
+            let idx = s.tabs.active_index
+            if idx < s.tabs.tabs.len() {
+                let next_z = blue_blood.layout.box_tree.clamp_zoom(s.tabs.tabs[idx].zoom + 0.15)
+                s.tabs.tabs[idx].zoom = next_z
+                let laid = blue_blood.layout.box_tree.compute_layout(
+                    s.tabs.tabs[idx].dom,
+                    s.tabs.tabs[idx].styles,
+                    960.0,
+                    next_z,
+                )
+                s.tabs.tabs[idx].layout = move laid
+                let pct = (next_z * 100.0 + 0.5).to_u64()
+                s.status_note = "Zoom: $pct%"
+            }
+        }
+        .ZoomOut => {
+            let idx = s.tabs.active_index
+            if idx < s.tabs.tabs.len() {
+                let next_z = blue_blood.layout.box_tree.clamp_zoom(s.tabs.tabs[idx].zoom - 0.15)
+                s.tabs.tabs[idx].zoom = next_z
+                let laid = blue_blood.layout.box_tree.compute_layout(
+                    s.tabs.tabs[idx].dom,
+                    s.tabs.tabs[idx].styles,
+                    960.0,
+                    next_z,
+                )
+                s.tabs.tabs[idx].layout = move laid
+                let pct = (next_z * 100.0 + 0.5).to_u64()
+                s.status_note = "Zoom: $pct%"
+            }
+        }
+        .ZoomReset => {
+            let idx = s.tabs.active_index
+            if idx < s.tabs.tabs.len() {
+                s.tabs.tabs[idx].zoom = 1.0
+                let laid = blue_blood.layout.box_tree.compute_layout(
+                    s.tabs.tabs[idx].dom,
+                    s.tabs.tabs[idx].styles,
+                    960.0,
+                    1.0,
+                )
+                s.tabs.tabs[idx].layout = move laid
+                s.status_note = "Zoom reset to 100%"
+            }
+        }
         .ToggleFindBar => {
             s.find.open = !s.find.open
             if s.find.open && s.tabs.active_index < s.tabs.tabs.len() {
@@ -637,6 +695,10 @@ priv fn bind_global_shortcuts(mut v: ui.View<blue_blood.msg.Msg>) {
     v.key(.Char { ch: 'd' }, ui.Mods { ctrl: true }, .ToggleBookmarkActive)
     v.key(.Char { ch: 'b' }, ui.Mods { ctrl: true }, .ToggleBookmarkBar)
     v.key(.Char { ch: 'f' }, ui.Mods { ctrl: true }, .ToggleFindBar)
+    v.key(.Char { ch: '=' }, ui.Mods { ctrl: true }, .ZoomIn)
+    v.key(.Char { ch: '+' }, ui.Mods { ctrl: true }, .ZoomIn)
+    v.key(.Char { ch: '-' }, ui.Mods { ctrl: true }, .ZoomOut)
+    v.key(.Char { ch: '0' }, ui.Mods { ctrl: true }, .ZoomReset)
     v.key(.Escape, ui.Mods {}, .CloseFindBar)
     v.key(.Tab, ui.Mods { ctrl: true }, .NextTab)
     v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .PrevTab)

@@ -1,0 +1,75 @@
+namespace blue_blood.paint.display_list_tests
+
+test "DisplayList emits painter-order FillRect, StrokeRect, TextBar and culls offscreen boxes" {
+    let html: [u8] = """
+<html>
+  <head>
+    <style>
+      .top-card { background: #1e293b; border: 2px solid #38bdf8; padding: 12px; height: 120px; }
+      .far-below { background: #0f172a; padding: 12px; height: 120px; margin: 400px; }
+    </style>
+  </head>
+  <body>
+    <div class="top-card"><h1>Visible Top Card</h1></div>
+    <div class="far-below"><p>Offscreen footer card</p></div>
+  </body>
+</html>
+"""
+    let dom = blue_blood.dom.html_parser.parse_html(html, "https://blueblood.dev/dl")
+    let sheet = blue_blood.css.parser.parse_dom_stylesheets(dom)
+    let styles = blue_blood.css.cascade.resolve_styles(
+        dom,
+        sheet,
+        blue_blood.css.cascade.CascadeOptions { shields_up: true, dark_mode: true },
+    )
+    let lt = blue_blood.layout.box_tree.compute_layout(dom, styles, 960.0, 1.0)
+    let dl = blue_blood.paint.display_list.build_display_list(lt, 0.0, 260.0)
+
+    assert dl.cmds.len() >= 3
+    assert dl.culled_count >= 1
+    assert dl.content_h > 400.0
+
+    let has_fill = false
+    let has_stroke = false
+    let has_text = false
+    for cmd in dl.cmds {
+        match cmd {
+            .FillRect { .. } => has_fill = true
+            .StrokeRect { .. } => has_stroke = true
+            .TextBar { .. } => has_text = true
+        }
+    }
+    assert has_fill
+    assert has_stroke
+    assert has_text
+}
+
+test "paint_to_canvas submits bounded primitives with zero dropped strokes or triangles" {
+    let cmds: Vec<blue_blood.paint.display_list.PaintCmd> = []
+    for i in 0..80 {
+        let r = blue_blood.layout.box_tree.Rect {
+            x: 10.0
+            y: i.to_f32() * 6.0
+            w: 120.0
+            h: 4.0
+        }
+        cmds.push(.FillRect {
+            rect: r
+            color: svg.Rgba8 { r: 30u8, g: 64u8, b: 175u8, a: 255u8 }
+            radius_px: 0.0
+        })
+        cmds.push(.StrokeRect {
+            rect: r
+            color: svg.Rgba8 { r: 148u8, g: 163u8, b: 184u8, a: 255u8 }
+            width_px: 1.0
+        })
+    }
+    let dl = blue_blood.paint.display_list.DisplayList {
+        cmds
+        content_h: 500.0
+        culled_count: 0
+    }
+    let ctx = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 800.0, 600.0), 0u64)
+    blue_blood.paint.display_list.paint_to_canvas(dl, mut ctx, 800.0, 600.0)
+    assert ctx.dropped() == 0
+}

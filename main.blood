@@ -2,7 +2,7 @@ namespace blue_blood
 
 /// Diagnostic banner used by `--version` and `--smoke` CLI verification.
 pub fn banner() -> str {
-    "Blue Blood v0.3.0 (Phase 3 HTML5 Arena DOM & Speedreader | Blood 0.0.27 | Zero-GC)\n"
+    "Blue Blood v0.4.0 (Phase 4 CSS Cascade, Box/Flex Layout & Paint | Blood 0.0.27 | Zero-GC)\n"
 }
 
 priv fn run_cli_smoke() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -34,10 +34,19 @@ priv fn run_cli_fetch(raw_target: str, reader_mode: bool) -> u8 needs { std.sys.
     match blue_blood.net.client.execute_fetch_job(job) {
         .Success { final_url, status, content_type, encoding_used, title_hint, raw_bytes, .. } => {
             let dom = blue_blood.dom.html_parser.parse_html(raw_bytes.view_of(), final_url)
+            let sheet = blue_blood.css.parser.parse_dom_stylesheets(dom)
+            let styles = blue_blood.css.cascade.resolve_styles(
+                dom,
+                sheet,
+                blue_blood.css.cascade.CascadeOptions { shields_up: true, dark_mode: true },
+            )
+            let layout = blue_blood.layout.box_tree.compute_layout(dom, styles, 960.0, 1.0)
+            let dl = blue_blood.paint.display_list.build_display_list(layout, 0.0, 720.0)
             let doc = blue_blood.reader.speedreader.extract_document(dom, reader_mode)
             let title = if !dom.title.is_empty() { dom.title } else { title_hint ?? "(no <title>)" }
             std.sys.Stdio.write_out("fetch: ok | status=$status | encoding=$encoding_used | bytes=${raw_bytes.len()} | ct=$content_type | title=$title | url=$final_url\n")?
             std.sys.Stdio.write_out("dom: nodes=${dom.node_count()} | links=${dom.link_count()} | blocks=${doc.blocks.len()} | words=${doc.word_count} | read_min=${doc.reading_minutes} | stripped=${doc.stripped_boilerplate} | dom_bytes=${dom.estimated_bytes()}\n")?
+            std.sys.Stdio.write_out("layout: css_rules=${styles.rule_count} | cosmetic_hidden=${styles.cosmetic_hidden_count} | boxes=${layout.boxes.len()} | flex=${layout.flex_containers} | display_cmds=${dl.cmds.len()} | culled=${dl.culled_count} | content_h=${layout.content_h.to_u64()}px\n")?
             0
         }
         .Failure { url, reason, .. } => {

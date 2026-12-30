@@ -56,6 +56,10 @@ pub enum Msg {
     ToggleBookmarkBar
     ToggleBookmarkActive
     ToggleReaderMode
+    ToggleLayoutCanvasView
+    ZoomIn
+    ZoomOut
+    ZoomReset
     ToggleFindBar
     CloseFindBar
     FindQueryEdited { text: str }

@@ -1,0 +1,200 @@
+namespace blue_blood.paint.display_list
+
+/// Conservative per-canvas primitive caps keeping `ui.canvas.Ctx.dropped == 0`.
+const SAFE_MAX_TRIS: u64 = 124
+const SAFE_MAX_STROKES: u64 = 252
+
+/// Flat, `Copy` paint command produced by viewport-culled layout traversal.
+@derive(Copy, Eq)
+pub enum PaintCmd {
+    FillRect {
+        rect: blue_blood.layout.box_tree.Rect
+        color: svg.Rgba8
+        radius_px: f32
+    }
+    StrokeRect {
+        rect: blue_blood.layout.box_tree.Rect
+        color: svg.Rgba8
+        width_px: f32
+    }
+    TextBar {
+        rect: blue_blood.layout.box_tree.Rect
+        color: svg.Rgba8
+        font_px: f32
+        is_link: bool
+    }
+}
+
+/// Viewport-culled paint list ready for `ui.canvas` submission.
+pub struct DisplayList {
+    pub cmds: Vec<PaintCmd>
+    pub content_h: f32
+    pub culled_count: u64
+}
+
+pub fn DisplayList.empty() -> DisplayList {
+    DisplayList {
+        cmds: []
+        content_h: 0.0
+        culled_count: 0
+    }
+}
+
+/// Convert `svg.Rgba8` CSS color to a `pkg/ui` sRGB color.
+pub fn rgba_to_ui_color(c: svg.Rgba8) -> ui.Color {
+    ui.Color.srgb(c.r, c.g, c.b, c.a.to_f32() / 255.0)
+}
+
+/// Build a viewport-culled `DisplayList` in painter's order for `[viewport_y, viewport_y + viewport_h]`.
+pub fn build_display_list(
+    lt: blue_blood.layout.box_tree.LayoutTree,
+    viewport_y: f32,
+    viewport_h: f32,
+) -> DisplayList {
+    if lt.boxes.is_empty() || viewport_h <= 0.0 {
+        return DisplayList {
+            cmds: []
+            content_h: lt.content_h
+            culled_count: 0
+        }
+    }
+    let vis_top = viewport_y
+    let vis_bot = viewport_y + viewport_h
+    let cmds: Vec<PaintCmd> = Vec.with_capacity<PaintCmd>(lt.boxes.len() * 2)
+    let culled: u64 = 0
+
+    for b in lt.boxes {
+        if b.rect.w <= 0.0 || b.rect.h <= 0.0 {
+            continue
+        }
+        let box_top = b.rect.y
+        let box_bot = b.rect.y + b.rect.h
+        if box_bot < vis_top || box_top > vis_bot {
+            culled += 1
+            continue
+        }
+
+        let shifted = blue_blood.layout.box_tree.Rect {
+            x: b.rect.x
+            y: b.rect.y - viewport_y
+            w: b.rect.w
+            h: b.rect.h
+        }
+
+        if b.has_bg && b.bg.a > 0u8 {
+            cmds.push(.FillRect {
+                rect: shifted
+                color: b.bg
+                radius_px: b.radius_px
+            })
+        }
+
+        if b.border_px > 0.0 && b.border_color.a > 0u8 {
+            cmds.push(.StrokeRect {
+                rect: shifted
+                color: b.border_color
+                width_px: b.border_px
+            })
+        } else if !b.has_bg && b.is_flex_item {
+            // Subtle structural outline for unstyled flex items in CSS Canvas preview.
+            cmds.push(.StrokeRect {
+                rect: shifted
+                color: svg.Rgba8 { r: 78u8, g: 108u8, b: 164u8, a: 180u8 }
+                width_px: 1.0
+            })
+        }
+
+        if b.content_rect.w > 4.0 && b.content_rect.h > 2.0 {
+            let text_rect = blue_blood.layout.box_tree.Rect {
+                x: b.content_rect.x
+                y: b.content_rect.y - viewport_y
+                w: b.content_rect.w
+                h: b.content_rect.h
+            }
+            cmds.push(.TextBar {
+                rect: text_rect
+                color: b.color
+                font_px: b.font_size_px
+                is_link: b.is_link
+            })
+        }
+    }
+
+    DisplayList {
+        cmds
+        content_h: lt.content_h
+        culled_count: culled
+    }
+}
+
+/// Emit a `DisplayList` into a zero-alloc stack `ui.canvas.Ctx` respecting `CTX_TRIS`/`CTX_STROKES` caps.
+pub fn paint_to_canvas(
+    dl: DisplayList,
+    mut ctx: ui.canvas.Ctx,
+    canvas_w: f32,
+    canvas_h: f32,
+) {
+    if canvas_w <= 0.0 || canvas_h <= 0.0 {
+        return
+    }
+    ctx.set_clip(ui.Rect.new(0.0, 0.0, canvas_w, canvas_h))
+    let tris_used: u64 = 0
+    let strokes_used: u64 = 0
+
+    for cmd in dl.cmds {
+        match cmd {
+            .FillRect { rect, color, .. } => {
+                if tris_used + 2 <= SAFE_MAX_TRIS && rect.w > 0.0 && rect.h > 0.0 {
+                    let ink = rgba_to_ui_color(color)
+                    let p0 = ui.canvas.Pt { x: rect.x, y: rect.y }
+                    let p1 = ui.canvas.Pt { x: rect.x + rect.w, y: rect.y }
+                    let p2 = ui.canvas.Pt { x: rect.x + rect.w, y: rect.y + rect.h }
+                    let p3 = ui.canvas.Pt { x: rect.x, y: rect.y + rect.h }
+                    ctx.tri_solid(p0, p1, p2, ink, 0u32)
+                    ctx.tri_solid(p0, p2, p3, ink, 0u32)
+                    tris_used += 2
+                }
+            }
+            .StrokeRect { rect, color, width_px } => {
+                if strokes_used + 4 <= SAFE_MAX_STROKES && rect.w > 0.0 && rect.h > 0.0 {
+                    let st = ui.canvas.StrokeStyle {
+                        width: if width_px < 1.0 { 1.0 } else { width_px }
+                        ink: rgba_to_ui_color(color)
+                    }
+                    let p0 = ui.canvas.Pt { x: rect.x, y: rect.y }
+                    let p1 = ui.canvas.Pt { x: rect.x + rect.w, y: rect.y }
+                    let p2 = ui.canvas.Pt { x: rect.x + rect.w, y: rect.y + rect.h }
+                    let p3 = ui.canvas.Pt { x: rect.x, y: rect.y + rect.h }
+                    ctx.line(p0, p1, st)
+                    ctx.line(p1, p2, st)
+                    ctx.line(p2, p3, st)
+                    ctx.line(p3, p0, st)
+                    strokes_used += 4
+                }
+            }
+            .TextBar { rect, color, font_px, is_link } => {
+                if strokes_used + 1 <= SAFE_MAX_STROKES && rect.w > 4.0 && rect.h > 0.0 {
+                    let bar_w = if rect.w > 220.0 { rect.w * 0.72 } else { rect.w }
+                    let cy = rect.y + (if font_px > 4.0 { font_px * 0.55 } else { rect.h * 0.5 })
+                    let ink = if is_link {
+                        ui.Color.srgb(96, 165, 250, 0.95)
+                    } else {
+                        rgba_to_ui_color(color)
+                    }
+                    let st = ui.canvas.StrokeStyle {
+                        width: if is_link { 2.0 } else { 1.5 }
+                        ink
+                    }
+                    ctx.line(
+                        ui.canvas.Pt { x: rect.x, y: cy },
+                        ui.canvas.Pt { x: rect.x + bar_w, y: cy },
+                        st,
+                    )
+                    strokes_used += 1
+                }
+            }
+        }
+    }
+
+    ctx.clear_clip()
+}
