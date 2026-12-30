@@ -580,8 +580,8 @@ priv fn apply_fetch_success(
                         if (try blue_blood.storage.downloads.save_and_verify_download(
                             mut conn,
                             container,
-                            fname.clone(),
-                            final_url.clone(),
+                            fname,
+                            final_url,
                             dest,
                             raw_bytes.view_of(),
                             .Some(digest.clone()),
