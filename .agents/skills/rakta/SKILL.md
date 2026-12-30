@@ -29,7 +29,10 @@ Also always consult `/home/hari007/.agents/skills/blood/SKILL.md` and run `blood
    - Execute every phase in explicit sub-phases (`N.1`, `N.2`, ...).
    - Run full smoke tests (`blood check`, `blood test`, `blood lint`, `blood build`, headless `ui.Scene` tests, and binary runtime checks) before closing a phase.
    - Before advancing to Phase `N+1`, write `docs/phaseN.md` as a **human-friendly, plain-English engineering documentary** teaching Hari how every concept, file, and design choice works under the hood—then pause for Hari's review.
-3. **Git Discipline:** Commit clean, atomic milestones on `main` (never commit compiled `blue_blood` binary) and push to `origin` (`https://github.com/haricodes2970/BlueBlood`).
+3. **Granular Git Commit & Push Law (Mandatory From Phase 2+):**
+   - **Never squash a whole phase into one giant commit.**
+   - Commit and `git push origin main` **after every single sub-phase** (deps, each module, each test suite, smoke-test fixes, and `docs/phaseN.md` each get their own atomic commit — aim for **6 to 10+ crisp, descriptive Conventional Commit headlines per phase** because Hari reviews commit history headlines directly on GitHub).
+   - Never commit compiled `blue_blood` binaries.
 
 ## Non-Negotiable Engineering Laws
 
