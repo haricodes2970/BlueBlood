@@ -1,0 +1,128 @@
+namespace blue_blood.find
+
+/// Interactive `Ctrl+F` Find-in-Page state for the active tab's rendered semantic blocks.
+pub struct FindState {
+    pub open: bool
+    pub query: str
+    pub matched_blocks: Vec<u64>
+    pub total_occurrences: u64
+    pub cursor: u64
+}
+
+pub fn FindState.new() -> FindState {
+    FindState {
+        open: false
+        query: ""
+        matched_blocks: []
+        total_occurrences: 0
+        cursor: 0
+    }
+}
+
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+}
+
+/// Zero-heap-allocation case-insensitive non-overlapping substring occurrence counter.
+pub fn count_occurrences_ci(hay: str, needle: str) -> u64 {
+    let h: [u8] = hay
+    let q: [u8] = needle
+    let n = h.len()
+    let m = q.len()
+    if m == 0 || m > n {
+        return 0
+    }
+    let count: u64 = 0
+    let pos: u64 = 0
+    while pos + m <= n {
+        let matched: bool = loop (j: u64 = 0) {
+            if j >= m {
+                break true
+            }
+            if ascii_lower(h[pos + j]) != ascii_lower(q[j]) {
+                break false
+            }
+            continue(j + 1)
+        }
+        if matched {
+            count += 1
+            pos += m
+        } else {
+            pos += 1
+        }
+    }
+    count
+}
+
+/// Re-index matching block indices and total hits across `blocks` for `f.query`.
+pub fn FindState.refresh(mut f: FindState, blocks: [blue_blood.reader.speedreader.RenderBlock]) {
+    f.matched_blocks.clear()
+    f.total_occurrences = 0
+    let trimmed = f.query.trim()
+    if trimmed.is_empty() {
+        f.cursor = 0
+        return
+    }
+    for i in 0..blocks.len() {
+        let hits = count_occurrences_ci(blocks[i].text, trimmed)
+        if hits > 0 {
+            f.matched_blocks.push(i)
+            f.total_occurrences += hits
+        }
+    }
+    if f.matched_blocks.is_empty() {
+        f.cursor = 0
+    } else if f.cursor >= f.matched_blocks.len() {
+        f.cursor = 0
+    }
+}
+
+/// Advance the active match cursor forward with wrap-around.
+pub fn FindState.next(mut f: FindState) {
+    let n = f.matched_blocks.len()
+    if n == 0 {
+        return
+    }
+    f.cursor = (f.cursor + 1) % n
+}
+
+/// Step the active match cursor backward with wrap-around.
+pub fn FindState.prev(mut f: FindState) {
+    let n = f.matched_blocks.len()
+    if n == 0 {
+        return
+    }
+    f.cursor = if f.cursor == 0 { n - 1 } else { f.cursor - 1 }
+}
+
+/// Currently focused matching block index, if any.
+pub fn FindState.active_block_index(f: FindState) -> Option<u64> {
+    if f.cursor < f.matched_blocks.len() {
+        .Some(f.matched_blocks[f.cursor])
+    } else {
+        .None
+    }
+}
+
+/// True when `block_idx` contains at least one match for the active search query (0 heap allocs).
+pub fn FindState.is_block_matched(f: FindState, block_idx: u64) -> bool {
+    for idx in f.matched_blocks {
+        if idx == block_idx {
+            return true
+        }
+    }
+    false
+}
+
+/// Compact match counter badge text for the `Ctrl+F` toolbar.
+pub fn FindState.summary(f: FindState) -> str {
+    let trimmed = f.query.trim()
+    if trimmed.is_empty() {
+        return "Type to search page"
+    }
+    let n = f.matched_blocks.len()
+    if n == 0 {
+        return "0 matches"
+    }
+    "${f.cursor + 1} / $n blocks (${f.total_occurrences} hits)"
+}

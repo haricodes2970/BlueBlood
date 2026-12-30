@@ -6,6 +6,7 @@ pub struct BrowserState {
     pub https_upgrader: blue_blood.shields.https_upgrade.HttpsUpgrader
     pub blocker: blue_blood.shields.blocker.ShieldsBlocker
     pub http_cache: blue_blood.net.cache.HttpResponseCache
+    pub find: blue_blood.find.FindState
     pub pending_fetches: u64
     pub omnibox_text: str
     pub search_engine: blue_blood.url_util.SearchEngine
@@ -35,6 +36,7 @@ pub fn BrowserState.new() -> BrowserState {
         https_upgrader: blue_blood.shields.https_upgrade.HttpsUpgrader.new()
         blocker: blue_blood.shields.blocker.ShieldsBlocker.with_defaults()
         http_cache: blue_blood.net.cache.HttpResponseCache.new()
+        find: blue_blood.find.FindState.new()
         pending_fetches: 0
         omnibox_text: active_url
         search_engine: .BraveSearch
@@ -206,6 +208,9 @@ priv fn apply_fetch_failure(mut s: BrowserState, tab_id: u64, url: str, reason: 
 
 priv fn sync_omnibox_from_active(mut s: BrowserState) {
     s.omnibox_text = s.tabs.active_url()
+    if s.find.open && s.tabs.active_index < s.tabs.tabs.len() {
+        s.find.refresh(s.tabs.tabs[s.tabs.active_index].doc_view.blocks.view_of())
+    }
 }
 
 priv fn toggle_active_bookmark(mut s: BrowserState) {
@@ -481,6 +486,49 @@ pub fn on_with_net(
         .ToggleBookmarkActive => {
             toggle_active_bookmark(mut s)
         }
+        .ToggleReaderMode => {
+            let idx = s.tabs.active_index
+            if idx < s.tabs.tabs.len() {
+                let next_mode = !s.tabs.tabs[idx].reader_mode
+                s.tabs.tabs[idx].reader_mode = next_mode
+                let extracted = blue_blood.reader.speedreader.extract_document(s.tabs.tabs[idx].dom, next_mode)
+                s.tabs.tabs[idx].doc_view = move extracted
+                if s.find.open {
+                    s.find.refresh(s.tabs.tabs[idx].doc_view.blocks.view_of())
+                }
+                s.status_note = if next_mode {
+                    "Speedreader ON (boilerplate stripped)"
+                } else {
+                    "Standard Document View"
+                }
+            }
+        }
+        .ToggleFindBar => {
+            s.find.open = !s.find.open
+            if s.find.open && s.tabs.active_index < s.tabs.tabs.len() {
+                s.find.refresh(s.tabs.tabs[s.tabs.active_index].doc_view.blocks.view_of())
+                s.status_note = "Find in page (Ctrl+F)"
+            }
+        }
+        .CloseFindBar => {
+            s.find.open = false
+        }
+        .FindQueryEdited { text } => {
+            s.find.query = move text
+            if s.tabs.active_index < s.tabs.tabs.len() {
+                s.find.refresh(s.tabs.tabs[s.tabs.active_index].doc_view.blocks.view_of())
+            }
+        }
+        .FindNext => {
+            s.find.next()
+            let summary = s.find.summary()
+            s.status_note = "Find: $summary"
+        }
+        .FindPrev => {
+            s.find.prev()
+            let summary = s.find.summary()
+            s.status_note = "Find: $summary"
+        }
         .ToggleTheme => {
             s.dark_mode = !s.dark_mode
         }
@@ -508,6 +556,8 @@ priv fn bind_global_shortcuts(mut v: ui.View<blue_blood.msg.Msg>) {
     v.key(.Char { ch: 'r' }, ui.Mods { ctrl: true }, .ReloadActive)
     v.key(.Char { ch: 'd' }, ui.Mods { ctrl: true }, .ToggleBookmarkActive)
     v.key(.Char { ch: 'b' }, ui.Mods { ctrl: true }, .ToggleBookmarkBar)
+    v.key(.Char { ch: 'f' }, ui.Mods { ctrl: true }, .ToggleFindBar)
+    v.key(.Escape, ui.Mods {}, .CloseFindBar)
     v.key(.Tab, ui.Mods { ctrl: true }, .NextTab)
     v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .PrevTab)
     v.key(.Left, ui.Mods { opt: true }, .GoBack)
@@ -709,6 +759,51 @@ priv fn draw_bookmark_bar(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
     }
 }
 
+priv fn draw_find_bar(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
+    if !s.find.open {
+        return
+    }
+    let theme = s.theme()
+    let find_style = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 5.0)
+        bg: .Some(if s.dark_mode { ui.Color.srgb(24, 29, 41, 1.0) } else { ui.Color.srgb(236, 240, 248, 1.0) })
+    })
+    v.row("find_bar", ui.Box { style: find_style, gap: 8.0, align: .Center }) { mut v =>
+        v.label("Find:")
+        v.field(
+            "find_input",
+            "Search text in page...",
+            s.find.query,
+            ui.FieldSpec { w: .Fixed { pt: 280.0 }, h: .Fixed { pt: 28.0 } },
+        ) { move next => blue_blood.msg.Msg.FindQueryEdited { text: move next } }
+        ui.kit.badge(mut v, "find_badge", s.find.summary(), .Accent, theme)
+        ui.kit.button(
+            mut v,
+            "find_prev_btn",
+            "Prev",
+            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: s.find.matched_blocks.is_empty() },
+            theme,
+            .FindPrev,
+        )
+        ui.kit.button(
+            mut v,
+            "find_next_btn",
+            "Next",
+            ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled: s.find.matched_blocks.is_empty() },
+            theme,
+            .FindNext,
+        )
+        ui.kit.button(
+            mut v,
+            "find_close_btn",
+            "Close",
+            ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+            theme,
+            .CloseFindBar,
+        )
+    }
+}
+
 priv fn draw_status_footer(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
     let counts = s.tabs.counts()
     let total_bytes = s.tabs.estimated_total_bytes()
@@ -742,6 +837,7 @@ pub fn draw(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
 
         draw_toolbar(s, mut v)
         draw_bookmark_bar(s, mut v)
+        draw_find_bar(s, mut v)
 
         v.row("workspace_area", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if s.tabs.layout is .Vertical {
@@ -766,6 +862,7 @@ pub fn draw(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
                     s.https_upgrader,
                     s.blocker,
                     s.http_cache,
+                    s.find,
                     s.bookmarks.view_of(),
                     s.search_engine,
                     s.theme(),

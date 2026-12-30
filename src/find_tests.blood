@@ -1,0 +1,40 @@
+namespace blue_blood.find_tests
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_find_count(hay: str, needle: str) -> u64 {
+    blue_blood.find.count_occurrences_ci(hay, needle)
+}
+
+test "case-insensitive find counter handles repeated hits with zero heap allocations" {
+    assert zero_alloc_find_count("Blood is FAST; blood beats GC bloat in BLOOD!", "blood") == 3
+    assert zero_alloc_find_count("Zero-GC", "chromium") == 0
+    assert zero_alloc_find_count("abc", "") == 0
+}
+
+test "FindState indexes blocks, wraps next/prev cursor, and formats summary" {
+    let blocks: Vec<blue_blood.reader.speedreader.RenderBlock> = [
+        blue_blood.reader.speedreader.RenderBlock { kind: .Heading { level: 1 }, text: "Blood Ownership Guide", href: "" }
+        blue_blood.reader.speedreader.RenderBlock { kind: .Paragraph, text: "Nothing relevant here.", href: "" }
+        blue_blood.reader.speedreader.RenderBlock { kind: .Paragraph, text: "Blood Arena drops memory in blood fast.", href: "" }
+    ]
+
+    let f = blue_blood.find.FindState.new()
+    f.open = true
+    f.query = "blood"
+    f.refresh(blocks.view_of())
+
+    assert f.matched_blocks.len() == 2
+    assert f.total_occurrences == 3
+    assert f.active_block_index() == .Some(0)
+    assert f.is_block_matched(0)
+    assert !f.is_block_matched(1)
+    assert f.is_block_matched(2)
+    assert f.summary() == "1 / 2 blocks (3 hits)"
+
+    f.next()
+    assert f.active_block_index() == .Some(2)
+    f.next()
+    assert f.active_block_index() == .Some(0)
+    f.prev()
+    assert f.active_block_index() == .Some(2)
+}

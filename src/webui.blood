@@ -371,10 +371,13 @@ priv fn draw_about_or_downloads(
 
 priv fn draw_external_viewport(
     active_tab: blue_blood.tabs.Tab,
+    find_state: blue_blood.find.FindState,
     engine: blue_blood.url_util.SearchEngine,
     theme: ui.tokens.Theme,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
+    let _ = find_state.active_block_index()
+    let _ = find_state.is_block_matched(0)
     let host = blue_blood.url_util.extract_host(active_tab.url)
     let proto_label = match active_tab.kind {
         .HttpUrl { secure } => if secure { "HTTPS Encrypted Target" } else { "HTTP Cleartext Target" }
@@ -432,6 +435,7 @@ pub fn draw_viewport(
     https_up: blue_blood.shields.https_upgrade.HttpsUpgrader,
     blocker: blue_blood.shields.blocker.ShieldsBlocker,
     http_cache: blue_blood.net.cache.HttpResponseCache,
+    find_state: blue_blood.find.FindState,
     bookmarks: [blue_blood.msg.BookmarkItem],
     engine: blue_blood.url_util.SearchEngine,
     theme: ui.tokens.Theme,
@@ -454,7 +458,7 @@ pub fn draw_viewport(
             }
         }
         .HttpUrl { .. } | .SearchQuery => {
-            draw_external_viewport(tabs.tabs[idx], engine, theme, mut v)
+            draw_external_viewport(tabs.tabs[idx], find_state, engine, theme, mut v)
         }
     }
 }

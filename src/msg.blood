@@ -54,6 +54,12 @@ pub enum Msg {
     ToggleHttpsExceptionActive
     ToggleBookmarkBar
     ToggleBookmarkActive
+    ToggleReaderMode
+    ToggleFindBar
+    CloseFindBar
+    FindQueryEdited { text: str }
+    FindNext
+    FindPrev
     ToggleTheme
     QuitApp
 }
