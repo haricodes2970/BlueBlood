@@ -54,6 +54,26 @@ Lock {
       path: "pkg/crypto"
     }
     LockedDep {
+      name: "crypto.openssl"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.27"
+      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      hash: "blake3:33d99c6dde801d98fd6abd181315d7d66f4520d8ef685839544d418086937711"
+      path: "pkg/crypto/openssl"
+      deps: ["crypto"]
+      allow_ffi: true
+    }
+    LockedDep {
+      name: "fuzzy"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.27"
+      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      hash: "blake3:92dc288e6cb2818afc8a1086cb0591adf1bb6ed7e985304f6b0c4d513079d0fd"
+      path: "pkg/fuzzy"
+    }
+    LockedDep {
       name: "gpu"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -138,6 +158,15 @@ Lock {
       deps: ["color", "xml"]
     }
     LockedDep {
+      name: "syntax"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.27"
+      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      hash: "blake3:cd4e2118b19a6542432dbf492013bc92334e8b6ac1a4ec74a1a1d7d20f935891"
+      path: "pkg/syntax"
+    }
+    LockedDep {
       name: "text.font"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -165,6 +194,18 @@ Lock {
       path: "pkg/tls/io"
       deps: ["tls"]
       caps: [.Fs, .Net]
+    }
+    LockedDep {
+      name: "tls.openssl"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.27"
+      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      hash: "blake3:9a4f4f35a898380434d2d1ed166553e8616cb690604f056a17349a45d6f8314c"
+      path: "pkg/tls/openssl"
+      deps: ["tls"]
+      caps: [.Fs, .Random]
+      allow_ffi: true
     }
     LockedDep {
       name: "trie"
