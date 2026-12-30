@@ -51,11 +51,18 @@ pub fn compile_webkit_content_filter_json(blocker: blue_blood.shields.blocker.Sh
         }
     }
 
-    // Cosmetic ad-container hiding rule enforced natively inside WebKit's CSS engine.
-    if count > 0 {
-        out.push_bytes(",")
+    // YouTube first-party ad endpoints (separate rules — WebKit DFA forbids regex '|' disjunctions).
+    for yt_path in ["api/stats/ads", "pagead/", "ptracking", "get_midroll_info"] {
+        if count > 0 {
+            out.push_bytes(",")
+        }
+        out.push_bytes("{\"trigger\":{\"url-filter\":\"^https?://[^/]*youtube\\\\.com/")
+        out.push_bytes(yt_path)
+        out.push_bytes("\"},\"action\":{\"type\":\"block\"}}")
+        count += 1
     }
-    out.push_bytes("{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"css-display-none\",\"selector\":\".ad-banner, .sponsored-ad, [data-ad-slot], ins.adsbygoogle, #ad-container\"}}")
+    // Cosmetic ad-container hiding (generic web + YouTube ad slots/banners/overlays).
+    out.push_bytes(",{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"css-display-none\",\"selector\":\".ad-banner, .sponsored-ad, [data-ad-slot], ins.adsbygoogle, #ad-container, ytd-ad-slot-renderer, ytd-promoted-sparkles-web-renderer, ytd-display-ad-renderer, ytd-in-feed-ad-layout-renderer, ytd-banner-promo-renderer, #player-ads, .ytp-ad-overlay-container, .ytp-ad-text-overlay\"}}")
     out.push_bytes("]")
     out.to_str() ?? "[]"
 }

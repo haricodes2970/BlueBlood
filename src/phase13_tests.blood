@@ -20,6 +20,9 @@ test "ShieldsBlocker compiles native WebKitUserContentFilterStore JSON rules wit
     assert json.ends_with("]")
     assert json.contains("doubleclick\\\\.net")
     assert json.contains("tracker-v003\\\\.example")
+    assert json.contains("youtube\\\\.com/pagead/")
+    assert json.contains("ytd-ad-slot-renderer")
+    assert !json.contains("|")
     assert json.contains("css-display-none")
     assert json.contains("third-party")
 }

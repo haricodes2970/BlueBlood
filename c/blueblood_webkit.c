@@ -378,7 +378,7 @@ static void on_uri_changed(WebKitWebView *wv, GParamSpec *pspec, gpointer user_d
     uint64_t tab_id = (uint64_t)(uintptr_t)user_data;
     const char *uri = webkit_web_view_get_uri(wv);
     if (!uri || !uri[0]) return;
-    if (g_str_has_prefix(uri, "about:blank")) return;
+    if (g_str_has_prefix(uri, "about:blank") || g_str_has_prefix(uri, "https://blueblood.home/")) return;
     BBTabSlot *slot = bb_find_tab(tab_id);
     if (slot) {
         free(slot->last_url);
@@ -423,12 +423,46 @@ static GtkWidget *on_create_webview(WebKitWebView *wv, WebKitNavigationAction *a
     return NULL;
 }
 
+/* Lightweight YouTube ad-skipper script injected when Shields is ON */
+static const char *BB_YT_ADBLOCK_JS =
+    "(function(){"
+    "if(!/\\.youtube\\.com$/i.test(location.hostname))return;"
+    "function sweep(){"
+    "  var p=document.querySelector('.html5-video-player');"
+    "  if(!p)return;"
+    "  if(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting')){"
+    "    var v=p.querySelector('video');"
+    "    if(v&&isFinite(v.duration)&&v.duration>0){v.muted=true;v.currentTime=v.duration;}"
+    "    var btn=document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern');"
+    "    if(btn)btn.click();"
+    "  }"
+    "}"
+    "new MutationObserver(sweep).observe(document.documentElement,{childList:true,subtree:true});"
+    "setInterval(sweep,400);"
+    "})();";
+
+static void bb_attach_shields_to_ucm(WebKitUserContentManager *ucm) {
+    webkit_user_content_manager_remove_all_filters(ucm);
+    webkit_user_content_manager_remove_all_scripts(ucm);
+    if (!g_host.shields_enabled) return;
+    if (g_host.active_filter) {
+        webkit_user_content_manager_add_filter(ucm, g_host.active_filter);
+    }
+    WebKitUserScript *ys = webkit_user_script_new(
+        BB_YT_ADBLOCK_JS,
+        WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END,
+        NULL,
+        NULL
+    );
+    webkit_user_content_manager_add_script(ucm, ys);
+    webkit_user_script_unref(ys);
+}
+
 static GtkWidget *bb_build_webview(BBTabSlot *slot) {
     WebKitWebContext *ctx = bb_get_container_context(slot->container, slot->is_private);
     WebKitUserContentManager *ucm = webkit_user_content_manager_new();
-    if (g_host.shields_enabled && g_host.active_filter) {
-        webkit_user_content_manager_add_filter(ucm, g_host.active_filter);
-    }
+    bb_attach_shields_to_ucm(ucm);
 
     GtkWidget *wv = GTK_WIDGET(g_object_new(
         WEBKIT_TYPE_WEB_VIEW,
@@ -616,16 +650,13 @@ static void on_filter_saved(GObject *source, GAsyncResult *res, gpointer user_da
     }
     g_host.active_filter = filter;
 
-    /* Attach compiled filter to all live WebKitWebViews when Shields enabled */
+    /* Attach compiled filter + YouTube ad-skipper to all live WebKitWebViews */
     for (int i = 0; i < g_host.tab_count; i++) {
         if (!g_host.tabs[i].webview) continue;
         WebKitUserContentManager *ucm = webkit_web_view_get_user_content_manager(
             WEBKIT_WEB_VIEW(g_host.tabs[i].webview)
         );
-        webkit_user_content_manager_remove_all_filters(ucm);
-        if (g_host.shields_enabled && g_host.active_filter) {
-            webkit_user_content_manager_add_filter(ucm, g_host.active_filter);
-        }
+        bb_attach_shields_to_ucm(ucm);
     }
 }
 
@@ -958,11 +989,12 @@ int32_t bb_wk_load_html(
     if (!slot) return -1;
     bb_ensure_webview_awake(slot);
     char *html = bb_dup_slice(html_ptr, html_len);
-    char *base = bb_dup_slice(base_ptr, base_len);
-    if (!html) { free(base); return -1; }
-    webkit_web_view_load_html(WEBKIT_WEB_VIEW(slot->webview), html, (base && base[0]) ? base : "blood://newtab");
+    (void)base_ptr;
+    (void)base_len;
+    if (!html) return -1;
+    /* Use https://blueblood.home/ as base URI so WebKit never cancels its own load via blood:// decide-policy */
+    webkit_web_view_load_html(WEBKIT_WEB_VIEW(slot->webview), html, "https://blueblood.home/");
     free(html);
-    free(base);
     return 0;
 }
 
@@ -1138,7 +1170,7 @@ int32_t bb_wk_apply_shields_json(const uint8_t *json_ptr, size_t json_len, bool 
             WebKitUserContentManager *ucm = webkit_web_view_get_user_content_manager(
                 WEBKIT_WEB_VIEW(g_host.tabs[i].webview)
             );
-            webkit_user_content_manager_remove_all_filters(ucm);
+            bb_attach_shields_to_ucm(ucm);
         }
         return 0;
     }
