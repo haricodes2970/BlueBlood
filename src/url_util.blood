@@ -36,6 +36,7 @@ pub struct ResolvedInput {
     pub url: str
     pub kind: InputKind
     pub display_title: str
+    pub sanitized_count: u64
 }
 
 /// Human-readable name of the active search engine.
@@ -269,6 +270,7 @@ pub fn resolve_omnibox(raw: str, engine: SearchEngine) -> ResolvedInput {
             url: "blood://newtab"
             kind: .Internal { route: .NewTab }
             display_title: "New Tab"
+            sanitized_count: 0
         }
     }
 
@@ -284,44 +286,54 @@ pub fn resolve_omnibox(raw: str, engine: SearchEngine) -> ResolvedInput {
             url: canonical
             kind: .Internal { route }
             display_title: route.title()
+            sanitized_count: 0
         }
     }
 
     if trimmed.starts_with("https://") {
-        let host = extract_host(trimmed)
+        let clean = blue_blood.shields.sanitizer.sanitize_url(trimmed)
+        let blocked = clean.stripped_params + (if clean.unwound_amp { 1 } else { 0 })
+        let secure = clean.url.starts_with("https://")
+        let host = extract_host(clean.url)
         return ResolvedInput {
-            url: trimmed
-            kind: .HttpUrl { secure: true }
+            url: clean.url
+            kind: .HttpUrl { secure }
             display_title: host
+            sanitized_count: blocked
         }
     }
 
     if trimmed.starts_with("http://") {
-        let host = extract_host(trimmed)
+        let clean = blue_blood.shields.sanitizer.sanitize_url(trimmed)
+        let blocked = clean.stripped_params + (if clean.unwound_amp { 1 } else { 0 })
+        let host = extract_host(clean.url)
         return ResolvedInput {
-            url: trimmed
+            url: clean.url
             kind: .HttpUrl { secure: false }
             display_title: host
+            sanitized_count: blocked
         }
     }
 
     if !trimmed.contains(" ") {
         if is_local_dev_host(trimmed) {
-            let full = "http://$trimmed"
-            let host = extract_host(full)
+            let clean = blue_blood.shields.sanitizer.sanitize_url("http://$trimmed")
+            let host = extract_host(clean.url)
             return ResolvedInput {
-                url: full
+                url: clean.url
                 kind: .HttpUrl { secure: false }
                 display_title: host
+                sanitized_count: clean.stripped_params
             }
         }
         if looks_like_bare_domain(trimmed) {
-            let full = "https://$trimmed"
-            let host = extract_host(full)
+            let clean = blue_blood.shields.sanitizer.sanitize_url("https://$trimmed")
+            let host = extract_host(clean.url)
             return ResolvedInput {
-                url: full
+                url: clean.url
                 kind: .HttpUrl { secure: true }
                 display_title: host
+                sanitized_count: clean.stripped_params
             }
         }
     }
@@ -330,5 +342,6 @@ pub fn resolve_omnibox(raw: str, engine: SearchEngine) -> ResolvedInput {
         url: engine.build_query_url(trimmed)
         kind: .SearchQuery
         display_title: "$trimmed - ${engine.label()}"
+        sanitized_count: 0
     }
 }

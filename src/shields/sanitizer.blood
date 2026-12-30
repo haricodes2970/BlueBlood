@@ -1,0 +1,173 @@
+namespace blue_blood.shields.sanitizer
+
+/// Result of running Blue Blood's pre-socket URL privacy sanitizer (Brave `query_filter` + `de_amp`).
+@derive(Eq, Show)
+pub struct SanitizeResult {
+    pub url: str
+    pub stripped_params: u64
+    pub unwound_amp: bool
+}
+
+/// True when `key` is a known cross-site ad/email click-tracking query parameter.
+pub fn is_tracking_param(key: str) -> bool {
+    if key.starts_with("utm_") && key.len() > 4 {
+        return true
+    }
+    match key {
+        "fbclid"
+        | "gclid"
+        | "dclid"
+        | "gbraid"
+        | "wbraid"
+        | "msclkid"
+        | "twclid"
+        | "ttclid"
+        | "li_fat_id"
+        | "mc_eid"
+        | "mc_cid"
+        | "yclid"
+        | "_hsenc"
+        | "_hsmi"
+        | "igshid"
+        | "oly_anon_id"
+        | "oly_enc_id"
+        | "vero_id"
+        | "mkt_tok" => true
+        _ => false
+    }
+}
+
+/// Unwind Google AMP / `ampproject.org` proxy wrappers directly to the publisher's canonical URL.
+pub fn unwind_amp_url(url: str) -> (str, bool) {
+    if url.starts_with("https://www.google.com/amp/s/") && url.len() > 29 {
+        let target = url[29..url.len()].clone()
+        return ("https://$target", true)
+    }
+    if url.starts_with("https://google.com/amp/s/") && url.len() > 25 {
+        let target = url[25..url.len()].clone()
+        return ("https://$target", true)
+    }
+    if url.starts_with("https://cdn.ampproject.org/c/s/") && url.len() > 31 {
+        let target = url[31..url.len()].clone()
+        return ("https://$target", true)
+    }
+    if url.starts_with("https://www.google.com/amp/") && url.len() > 27 {
+        let target = url[27..url.len()].clone()
+        return ("http://$target", true)
+    }
+    (url.clone(), false)
+}
+
+priv fn find_byte(s: str, target: u8, from: u64) -> Option<u64> {
+    let n = s.len()
+    loop (i: u64 = from) {
+        if i >= n {
+            break .None
+        }
+        if s.byte(i) == target {
+            break .Some(i)
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn param_key(pair: str) -> str {
+    match find_byte(pair, '=', 0) {
+        .Some(eq_idx) => pair[0..eq_idx].clone()
+        .None => pair
+    }
+}
+
+/// Unwind AMP proxy wrappers and strip tracking query parameters while preserving clean parameters & `#fragment`.
+pub fn sanitize_url(raw_url: str) -> SanitizeResult {
+    let (unwound, was_amp) = unwind_amp_url(raw_url)
+    let n = unwound.len()
+    let q_opt = find_byte(unwound, '?', 0)
+    let .Some(q_idx) = q_opt else {
+        return SanitizeResult {
+            url: unwound
+            stripped_params: 0
+            unwound_amp: was_amp
+        }
+    }
+
+    let frag_idx = match find_byte(unwound, '#', q_idx + 1) {
+        .Some(h) => h
+        .None => n
+    }
+
+    if q_idx + 1 >= frag_idx {
+        return SanitizeResult {
+            url: unwound
+            stripped_params: 0
+            unwound_amp: was_amp
+        }
+    }
+
+    let base = unwound[0..q_idx].clone()
+    let query_part = unwound[(q_idx + 1)..frag_idx].clone()
+    let frag_part = if frag_idx < n {
+        unwound[frag_idx..n].clone()
+    } else {
+        ""
+    }
+
+    let pairs = query_part.split("&")
+    let kept: Vec<str> = []
+    let stripped: u64 = 0
+
+    for pair in pairs {
+        if pair.is_empty() {
+            kept.push(pair.clone())
+        } else {
+            let k = param_key(pair.clone())
+            if is_tracking_param(k) {
+                stripped += 1
+            } else {
+                kept.push(pair.clone())
+            }
+        }
+    }
+
+    if stripped == 0 {
+        return SanitizeResult {
+            url: unwound
+            stripped_params: 0
+            unwound_amp: was_amp
+        }
+    }
+
+    let out = std.bytes.Bytes.with_capacity(unwound.len())
+    out.push_str(base)
+    if !kept.is_empty() {
+        out.push_byte('?')
+        for i in 0..kept.len() {
+            if i > 0 {
+                out.push_byte('&')
+            }
+            out.push_str(kept[i])
+        }
+    }
+    if !frag_part.is_empty() {
+        out.push_str(frag_part)
+    }
+
+    SanitizeResult {
+        url: out.to_str() ?? unwound
+        stripped_params: stripped
+        unwound_amp: was_amp
+    }
+}
+
+/// Standard privacy headers attached to outgoing HTTP/HTTPS requests when Shields are active.
+pub fn privacy_headers(shields_up: bool) -> Vec<(str, str)> {
+    let headers: Vec<(str, str)> = [
+        ("User-Agent", "BlueBlood/0.2 (Linux x86_64; Blood/0.0.27)")
+        ("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8")
+    ]
+    if shields_up {
+        headers.push(("Sec-GPC", "1"))
+        headers.push(("DNT", "1"))
+    }
+    headers
+}

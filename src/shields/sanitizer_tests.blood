@@ -1,0 +1,39 @@
+namespace blue_blood.shields.sanitizer_tests
+
+test "strips utm, fbclid, gclid, and email trackers while keeping clean params and fragment" {
+    let dirty = "https://blood-lang.org/docs?utm_source=x&page=2&fbclid=abc123&lang=en&mkt_tok=zzz#ownership"
+    let res = blue_blood.shields.sanitizer.sanitize_url(dirty)
+    assert res.url == "https://blood-lang.org/docs?page=2&lang=en#ownership"
+    assert res.stripped_params == 3
+    assert !res.unwound_amp
+}
+
+test "removes trailing question mark when all query params were trackers" {
+    let dirty = "https://github.com/haricodes2970/BlueBlood?utm_campaign=launch&gclid=999&mc_eid=42"
+    let res = blue_blood.shields.sanitizer.sanitize_url(dirty)
+    assert res.url == "https://github.com/haricodes2970/BlueBlood"
+    assert res.stripped_params == 3
+}
+
+test "unwinds Google AMP and ampproject wrappers AND strips trackers in one pass" {
+    let amp = "https://www.google.com/amp/s/example.com/news/story?utm_medium=amp&id=77"
+    let res = blue_blood.shields.sanitizer.sanitize_url(amp)
+    assert res.unwound_amp
+    assert res.stripped_params == 1
+    assert res.url == "https://example.com/news/story?id=77"
+
+    let cdn = "https://cdn.ampproject.org/c/s/blog.blood-lang.org/release"
+    let res2 = blue_blood.shields.sanitizer.sanitize_url(cdn)
+    assert res2.unwound_amp
+    assert res2.url == "https://blog.blood-lang.org/release"
+}
+
+test "privacy_headers includes Sec-GPC: 1 and DNT: 1 only when Shields are enabled" {
+    let on_hdrs = blue_blood.shields.sanitizer.privacy_headers(true)
+    assert on_hdrs.len() == 4
+    assert on_hdrs[2] == ("Sec-GPC", "1")
+    assert on_hdrs[3] == ("DNT", "1")
+
+    let off_hdrs = blue_blood.shields.sanitizer.privacy_headers(false)
+    assert off_hdrs.len() == 2
+}

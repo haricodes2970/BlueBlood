@@ -171,11 +171,12 @@ priv fn draw_shields_page(
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
     let state_word = if active_tab.shields_up { "ENABLED" } else { "DISABLED" }
+    let hdrs = blue_blood.shields.sanitizer.privacy_headers(active_tab.shields_up)
     ui.kit.card_titled(
         mut v,
         "shields_card",
         "blood://shields - Pre-Socket Privacy & Ad-Block Architecture",
-        "Current Tab Shields: $state_word | Blocked Subresources: ${active_tab.shields_blocked}",
+        "Current Tab Shields: $state_word | Blocked Trackers & Subresources: ${active_tab.shields_blocked} | Outgoing Headers: ${hdrs.len()}",
         .Elevated,
         theme,
     ) { mut v =>

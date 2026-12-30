@@ -135,6 +135,7 @@ priv fn make_tab(id: u64, move resolved: blue_blood.url_util.ResolvedInput, cont
         title: resolved.display_title.clone()
         kind: resolved.kind
     }
+    let blocked_init = resolved.sanitized_count
     let buf = if status is .Discarded {
         ""
     } else {
@@ -150,7 +151,7 @@ priv fn make_tab(id: u64, move resolved: blue_blood.url_util.ResolvedInput, cont
         pinned: false
         muted: false
         shields_up: true
-        shields_blocked: 0
+        shields_blocked: blocked_init
         reload_count: 0
         nav_stack: [entry]
         nav_index: 0
@@ -174,6 +175,7 @@ pub fn TabManager.new() -> TabManager {
         url: "blood://newtab"
         kind: .Internal { route: .NewTab }
         display_title: "New Tab"
+        sanitized_count: 0
     }
     let first = make_tab(1, move initial, .Personal, .Active)
     TabManager {
@@ -228,6 +230,7 @@ pub fn TabManager.switch_to(mut mgr: TabManager, index: u64) -> bool {
             url: mgr.tabs[index].url.clone()
             kind: mgr.tabs[index].kind
             display_title: mgr.tabs[index].title.clone()
+            sanitized_count: 0
         }
         mgr.tabs[index].page_buffer = build_initial_buffer(snap)
     }
@@ -294,6 +297,7 @@ pub fn TabManager.close_tab(mut mgr: TabManager, index: u64, force: bool) -> boo
             url: "blood://newtab"
             kind: .Internal { route: .NewTab }
             display_title: "New Tab"
+            sanitized_count: 0
         }
         let id = mgr.next_id
         mgr.next_id += 1
@@ -344,6 +348,7 @@ pub fn TabManager.reopen_closed(mut mgr: TabManager) -> bool {
         url: last.url.clone()
         kind: last.kind
         display_title: last.title.clone()
+        sanitized_count: 0
     }
     let restored = Tab {
         id
@@ -377,6 +382,7 @@ pub fn TabManager.duplicate_active(mut mgr: TabManager) -> u64 {
         url: copy_url
         kind: copy_kind
         display_title: copy_title
+        sanitized_count: 0
     }
     mgr.open_tab(move resolved, copy_container)
 }
@@ -402,6 +408,9 @@ pub fn TabManager.navigate_active(mut mgr: TabManager, move resolved: blue_blood
         mgr.tabs[idx].nav_index = mgr.tabs[idx].nav_stack.len() - 1
     }
     let buf = build_initial_buffer(resolved)
+    if mgr.tabs[idx].shields_up {
+        mgr.tabs[idx].shields_blocked += resolved.sanitized_count
+    }
     mgr.tabs[idx].url = resolved.url
     mgr.tabs[idx].title = resolved.display_title
     mgr.tabs[idx].kind = resolved.kind
@@ -431,6 +440,7 @@ pub fn TabManager.go_back(mut mgr: TabManager) -> bool {
         url: entry.url.clone()
         kind: entry.kind
         display_title: entry.title.clone()
+        sanitized_count: 0
     }
     mgr.tabs[idx].url = entry.url
     mgr.tabs[idx].title = entry.title
@@ -452,6 +462,7 @@ pub fn TabManager.go_forward(mut mgr: TabManager) -> bool {
         url: entry.url.clone()
         kind: entry.kind
         display_title: entry.title.clone()
+        sanitized_count: 0
     }
     mgr.tabs[idx].url = entry.url
     mgr.tabs[idx].title = entry.title
@@ -475,6 +486,7 @@ pub fn TabManager.reload_active(mut mgr: TabManager) {
             url: mgr.tabs[idx].url.clone()
             kind: mgr.tabs[idx].kind
             display_title: mgr.tabs[idx].title.clone()
+            sanitized_count: 0
         }
         mgr.tabs[idx].page_buffer = build_initial_buffer(snap)
     }
