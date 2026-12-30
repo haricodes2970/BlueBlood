@@ -50,6 +50,7 @@ pub struct Tab {
     pub nav_stack: Vec<NavEntry>
     pub nav_index: u64
     pub page_buffer: str
+    pub dom: blue_blood.dom.tree.DomTree
 }
 
 /// Snapshot kept in the bounded closed-tab stack for `Ctrl+Shift+T` restore.
@@ -130,6 +131,17 @@ priv fn build_initial_buffer(resolved: blue_blood.url_util.ResolvedInput) -> str
     }
 }
 
+priv fn build_initial_dom(resolved: blue_blood.url_util.ResolvedInput, status: TabStatus) -> blue_blood.dom.tree.DomTree {
+    if status is .Discarded || resolved.kind is .Internal { .. } {
+        return blue_blood.dom.tree.DomTree.empty()
+    }
+    let dom = blue_blood.dom.tree.DomTree.with_capacity(4, resolved.url)
+    let p = dom.add_element(0, .P, "", "", "")
+    let _ = dom.add_text(p, build_initial_buffer(resolved))
+    let _ = dom.parent_of(p)
+    dom
+}
+
 priv fn make_tab(id: u64, move resolved: blue_blood.url_util.ResolvedInput, container: ContainerKind, status: TabStatus) -> Tab {
     let entry = NavEntry {
         url: resolved.url.clone()
@@ -142,6 +154,7 @@ priv fn make_tab(id: u64, move resolved: blue_blood.url_util.ResolvedInput, cont
     } else {
         build_initial_buffer(resolved)
     }
+    let init_dom = build_initial_dom(resolved, status)
     Tab {
         id
         title: resolved.display_title
@@ -158,12 +171,13 @@ priv fn make_tab(id: u64, move resolved: blue_blood.url_util.ResolvedInput, cont
         nav_stack: [entry]
         nav_index: 0
         page_buffer: buf
+        dom: move init_dom
     }
 }
 
-/// Approximate resident bytes owned by a single tab's strings and history entries.
+/// Approximate resident bytes owned by a single tab's strings, history entries, and DOM arena.
 pub fn Tab.estimated_bytes(t: Tab) -> u64 {
-    let base: u64 = 128 + t.title.len() + t.url.len() + t.page_buffer.len()
+    let base: u64 = 128 + t.title.len() + t.url.len() + t.page_buffer.len() + t.dom.estimated_bytes()
     let nav_bytes: u64 = 0
     for entry in t.nav_stack {
         nav_bytes += 48 + entry.url.len() + entry.title.len()
@@ -368,6 +382,7 @@ pub fn TabManager.reopen_closed(mut mgr: TabManager) -> bool {
         nav_stack: last.nav_stack
         nav_index: last.nav_index
         page_buffer: build_initial_buffer(snap)
+        dom: build_initial_dom(snap, .Active)
     }
     mgr.tabs.push(move restored)
     mgr.active_index = mgr.tabs.len() - 1
@@ -411,6 +426,7 @@ pub fn TabManager.navigate_active(mut mgr: TabManager, move resolved: blue_blood
         mgr.tabs[idx].nav_index = mgr.tabs[idx].nav_stack.len() - 1
     }
     let buf = build_initial_buffer(resolved)
+    let next_dom = build_initial_dom(resolved, .Active)
     if mgr.tabs[idx].shields_up {
         mgr.tabs[idx].shields_blocked += resolved.sanitized_count
     }
@@ -419,6 +435,7 @@ pub fn TabManager.navigate_active(mut mgr: TabManager, move resolved: blue_blood
     mgr.tabs[idx].kind = resolved.kind
     mgr.tabs[idx].status = .Active
     mgr.tabs[idx].page_buffer = buf
+    mgr.tabs[idx].dom = move next_dom
 }
 
 pub fn TabManager.can_go_back(mgr: TabManager) -> bool {
@@ -529,6 +546,7 @@ pub fn TabManager.discard_tab(mut mgr: TabManager, index: u64) -> bool {
         return false
     }
     mgr.tabs[index].page_buffer = ""
+    mgr.tabs[index].dom.clear()
     mgr.tabs[index].status = .Discarded
     true
 }
@@ -539,6 +557,7 @@ pub fn TabManager.discard_all_background(mut mgr: TabManager) -> u64 {
     for i in 0..mgr.tabs.len() {
         if i != mgr.active_index && !(mgr.tabs[i].status is .Discarded) {
             mgr.tabs[i].page_buffer = ""
+            mgr.tabs[i].dom.clear()
             mgr.tabs[i].status = .Discarded
             slept += 1
         }

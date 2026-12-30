@@ -1,0 +1,43 @@
+namespace blue_blood.dom.tree_tests
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_dom_metrics(t: blue_blood.dom.tree.DomTree) -> u64 {
+    t.node_count() + t.link_count() + t.estimated_bytes() + t.parent_of(1).to_u64()
+}
+
+test "flat u32 index arena wires parent, first_child, last_child, and next_sibling links" {
+    let dom = blue_blood.dom.tree.DomTree.with_capacity(16, "https://blood-lang.org")
+    assert dom.node_count() == 1
+    assert dom.parent_of(0) == blue_blood.dom.tree.NO_NODE
+
+    let body = dom.add_element(0, .Body, "", "", "")
+    let h1 = dom.add_element(body, .H1, "hero", "title", "")
+    let h1_txt = dom.add_text(h1, "Blood Language")
+    let link = dom.add_element(body, .A, "", "cta", "https://blood-lang.org/docs")
+    let link_txt = dom.add_text(link, "Read Docs")
+
+    assert dom.node_count() == 6
+    assert dom.link_count() == 1
+    assert dom.parent_of(h1) == body
+    assert dom.parent_of(h1_txt) == h1
+    assert dom.nodes[body.to_u64()].first_child == h1
+    assert dom.nodes[body.to_u64()].last_child == link
+    assert dom.nodes[h1.to_u64()].next_sibling == link
+    assert dom.nodes[link_txt.to_u64()].text == "Read Docs"
+
+    let m = zero_alloc_dom_metrics(dom)
+    assert m > 600
+}
+
+test "clearing DomTree reclaims resident memory back to baseline" {
+    let dom = blue_blood.dom.tree.DomTree.with_capacity(8, "https://example.org")
+    let p = dom.add_element(0, .P, "", "", "")
+    let _ = dom.add_text(p, "Zero-GC memory arena node payload")
+    let before = dom.estimated_bytes()
+    assert before > 200
+
+    dom.clear()
+    assert dom.node_count() == 0
+    assert dom.link_count() == 0
+    assert dom.estimated_bytes() < before
+}

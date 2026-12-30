@@ -1,0 +1,212 @@
+namespace blue_blood.dom.tree
+
+/// Sentinel `u32` handle denoting absence of a parent, child, or sibling without `Option` padding.
+pub const NO_NODE: u32 = 4_294_967_295
+
+/// Hard cap on DOM nodes per tab to prevent adversarial/infinite HTML OOM.
+pub const MAX_DOM_NODES: u64 = 65_536
+
+/// Semantic HTML5 tag set tracked by Blue Blood's flat index-arena DOM.
+@derive(Copy, Eq, Show)
+pub enum TagKind {
+    Html
+    Head
+    Title
+    Body
+    Main
+    Article
+    Section
+    Nav
+    Header
+    Footer
+    Aside
+    H1
+    H2
+    H3
+    H4
+    H5
+    H6
+    P
+    Div
+    Span
+    A
+    Ul
+    Ol
+    Li
+    Pre
+    Code
+    Blockquote
+    Br
+    Hr
+    Img
+    Strong
+    Em
+    Unknown
+}
+
+/// Discriminant for a single arena slot.
+@derive(Copy, Eq, Show)
+pub enum NodeKind {
+    Document
+    Element { tag: TagKind }
+    Text
+}
+
+/// Flat arena node using intrusive `u32` child/sibling links (0 per-node `Vec` heap allocs).
+@derive(Eq, Show)
+pub struct DomNode {
+    pub kind: NodeKind
+    pub parent: u32
+    pub first_child: u32
+    pub last_child: u32
+    pub next_sibling: u32
+    pub text: str
+    pub href: str
+    pub id_attr: str
+    pub class_attr: str
+}
+
+/// Zero-GC, flat `u32` index-arena DOM tree owned by a single browser tab.
+/// Dropping or calling `clear()` releases the entire tree in O(1) bulk deallocation.
+pub struct DomTree {
+    pub nodes: Vec<DomNode>
+    pub title: str
+    pub base_url: str
+    pub link_total: u64
+}
+
+/// Empty DOM tree (`0` nodes, `0` heap bytes) used for `blood://` routes and slept tabs.
+pub fn DomTree.empty() -> DomTree {
+    DomTree {
+        nodes: []
+        title: ""
+        base_url: ""
+        link_total: 0
+    }
+}
+
+/// Allocate a fresh DOM arena rooted at node `0` (`.Document`).
+pub fn DomTree.with_capacity(cap: u64, base_url: str) -> DomTree {
+    let reserve = if cap < 4 { 4 } else { cap }
+    let nodes: Vec<DomNode> = Vec.with_capacity<DomNode>(reserve)
+    nodes.push(DomNode {
+        kind: .Document
+        parent: NO_NODE
+        first_child: NO_NODE
+        last_child: NO_NODE
+        next_sibling: NO_NODE
+        text: ""
+        href: ""
+        id_attr: ""
+        class_attr: ""
+    })
+    DomTree {
+        nodes
+        title: ""
+        base_url: base_url.clone()
+        link_total: 0
+    }
+}
+
+priv fn link_child(mut t: DomTree, parent: u32, child_id: u32) {
+    let p_ix = parent.to_u64()
+    if p_ix >= t.nodes.len() {
+        return
+    }
+    if t.nodes[p_ix].first_child == NO_NODE {
+        t.nodes[p_ix].first_child = child_id
+        t.nodes[p_ix].last_child = child_id
+    } else {
+        let prev_last = t.nodes[p_ix].last_child.to_u64()
+        if prev_last < t.nodes.len() {
+            t.nodes[prev_last].next_sibling = child_id
+        }
+        t.nodes[p_ix].last_child = child_id
+    }
+}
+
+/// Append an element node under `parent`, returning its `u32` handle (or `NO_NODE` if capped).
+pub fn DomTree.add_element(
+    mut t: DomTree,
+    parent: u32,
+    tag: TagKind,
+    id_attr: str,
+    class_attr: str,
+    href: str,
+) -> u32 {
+    if t.nodes.len() >= MAX_DOM_NODES {
+        return NO_NODE
+    }
+    let child_id = t.nodes.len().to_u32()
+    if tag is .A && !href.is_empty() {
+        t.link_total += 1
+    }
+    t.nodes.push(DomNode {
+        kind: .Element { tag }
+        parent
+        first_child: NO_NODE
+        last_child: NO_NODE
+        next_sibling: NO_NODE
+        text: ""
+        href: href.clone()
+        id_attr: id_attr.clone()
+        class_attr: class_attr.clone()
+    })
+    link_child(mut t, parent, child_id)
+    child_id
+}
+
+/// Append a text node under `parent`, returning its `u32` handle (or `NO_NODE` if capped).
+pub fn DomTree.add_text(mut t: DomTree, parent: u32, text: str) -> u32 {
+    if text.is_empty() || t.nodes.len() >= MAX_DOM_NODES {
+        return NO_NODE
+    }
+    let child_id = t.nodes.len().to_u32()
+    t.nodes.push(DomNode {
+        kind: .Text
+        parent
+        first_child: NO_NODE
+        last_child: NO_NODE
+        next_sibling: NO_NODE
+        text: text.clone()
+        href: ""
+        id_attr: ""
+        class_attr: ""
+    })
+    link_child(mut t, parent, child_id)
+    child_id
+}
+
+/// Return parent handle of `id`, or `NO_NODE` for root / out-of-bounds.
+pub fn DomTree.parent_of(t: DomTree, id: u32) -> u32 {
+    let ix = id.to_u64()
+    if ix < t.nodes.len() {
+        t.nodes[ix].parent
+    } else {
+        NO_NODE
+    }
+}
+
+pub fn DomTree.node_count(t: DomTree) -> u64 {
+    t.nodes.len()
+}
+
+pub fn DomTree.link_count(t: DomTree) -> u64 {
+    t.link_total
+}
+
+/// Drop all DOM nodes and shrink backing storage to `0` bytes (called on tab sleep/discard).
+pub fn DomTree.clear(mut t: DomTree) {
+    t.nodes = []
+    t.title = ""
+    t.link_total = 0
+}
+
+/// Approximate resident RAM bytes owned by this DOM arena (0 heap allocations).
+pub fn DomTree.estimated_bytes(t: DomTree) -> u64 {
+    let sum: u64 = t.title.len() + t.base_url.len()
+    for node in t.nodes {
+        sum += 128 + node.text.len() + node.href.len() + node.id_attr.len() + node.class_attr.len()
+    }
+    sum
+}

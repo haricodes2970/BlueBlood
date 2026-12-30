@@ -399,6 +399,7 @@ priv fn draw_external_viewport(
                     theme,
                 )
                 ui.kit.badge(mut v, "ext_cont", active_tab.container.label(), .Accent, theme)
+                ui.kit.badge(mut v, "ext_dom", "DOM: ${active_tab.dom.node_count()} nodes | ${active_tab.dom.link_count()} links", .Link, theme)
                 ui.kit.badge(mut v, "ext_ram", "${active_tab.estimated_bytes()} B resident", .Neutral, theme)
             }
             v.label("Resolved Target URL: ${active_tab.url}")
