@@ -114,6 +114,15 @@ CREATE TABLE IF NOT EXISTS vault_entries (
     ciphertext_hex TEXT NOT NULL,
     PRIMARY KEY (origin, username)
 );
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    k TEXT PRIMARY KEY,
+    v TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS custom_shield_rules (
+    rule TEXT PRIMARY KEY
+);
 """)
     match mig {
         .Ok(_) => move db

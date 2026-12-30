@@ -1,0 +1,51 @@
+namespace blue_blood.storage.settings_tests
+
+test "SQLite WAL persists AppSettings, shields_site_prefs, and custom EasyList rules across reopen" {
+    provide { std.sys.MemFs() } {
+        let path = "/mem/settings_test.db"
+        {
+            let db = blue_blood.storage.db.open_and_migrate(path)?
+            defer db.close()
+            let custom = blue_blood.storage.settings.AppSettings {
+                dark_mode: false
+                vertical_tabs: true
+                show_bookmark_bar: false
+                search_engine: .DuckDuckGo
+                idle_preset: .FifteenMin
+                https_first: false
+                home_url: "https://blood-lang.org"
+            }
+            blue_blood.storage.settings.save_app_settings(mut db, custom)?
+            blue_blood.storage.settings.save_site_shield_pref(
+                mut db,
+                blue_blood.storage.settings.SiteShieldPref {
+                    host: "legacy.local"
+                    shields_up: false
+                    https_exempt: true
+                },
+            )?
+            blue_blood.storage.settings.save_custom_shield_rule(mut db, "||annoying-tracker.example^")?
+        }
+
+        let db2 = blue_blood.storage.db.open_and_migrate(path)?
+        defer db2.close()
+        let loaded = blue_blood.storage.settings.load_app_settings(mut db2)?
+        assert !loaded.dark_mode
+        assert loaded.vertical_tabs
+        assert !loaded.show_bookmark_bar
+        assert loaded.search_engine == .DuckDuckGo
+        assert loaded.idle_preset == .FifteenMin
+        assert !loaded.https_first
+        assert loaded.home_url == "https://blood-lang.org"
+
+        let prefs = blue_blood.storage.settings.load_site_shield_prefs(mut db2)?
+        assert prefs.len() == 1
+        assert prefs[0].host == "legacy.local"
+        assert !prefs[0].shields_up
+        assert prefs[0].https_exempt
+
+        let rules = blue_blood.storage.settings.load_custom_shield_rules(mut db2)?
+        assert rules.len() == 1
+        assert rules[0] == "||annoying-tracker.example^"
+    }
+}

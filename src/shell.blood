@@ -19,6 +19,8 @@ pub struct BrowserState {
     pub profile_db_path: str
     pub persistent_history: Vec<blue_blood.storage.history.HistoryRecord>
     pub downloads: Vec<blue_blood.storage.downloads.DownloadRecord>
+    pub site_shield_prefs: Vec<blue_blood.storage.settings.SiteShieldPref>
+    pub custom_shield_rules: Vec<str>
     pub last_bookmarks_json: str
     pub search_engine: blue_blood.url_util.SearchEngine
     pub next_container: blue_blood.tabs.ContainerKind
@@ -67,6 +69,8 @@ pub fn BrowserState.new() -> BrowserState {
         profile_db_path: ""
         persistent_history: []
         downloads: []
+        site_shield_prefs: []
+        custom_shield_rules: []
         last_bookmarks_json: ""
         search_engine: .BraveSearch
         next_container: .Personal
@@ -123,6 +127,29 @@ pub fn BrowserState.attach_profile_db(mut s: BrowserState, db_path: str) needs {
             }
             if (try blue_blood.storage.downloads.load_downloads(mut conn)) is .Ok(dls) {
                 s.downloads = move dls
+            }
+            if (try blue_blood.storage.settings.load_app_settings(mut conn)) is .Ok(cfg) {
+                s.dark_mode = cfg.dark_mode
+                s.tabs.layout = if cfg.vertical_tabs { .Vertical } else { .Horizontal }
+                s.show_bookmark_bar = cfg.show_bookmark_bar
+                s.search_engine = cfg.search_engine
+                s.discarder.preset = cfg.idle_preset
+                s.https_upgrader.enabled = cfg.https_first
+                s.tabs.home_url = cfg.home_url
+            }
+            if (try blue_blood.storage.settings.load_site_shield_prefs(mut conn)) is .Ok(sprefs) {
+                for pref in sprefs {
+                    if pref.https_exempt {
+                        s.https_upgrader.add_exception(pref.host)
+                    }
+                }
+                s.site_shield_prefs = move sprefs
+            }
+            if (try blue_blood.storage.settings.load_custom_shield_rules(mut conn)) is .Ok(crules) {
+                for r in crules {
+                    let _ = s.blocker.add_rule(r)
+                }
+                s.custom_shield_rules = move crules
             }
             // Restore saved session only when booted cleanly to default single New Tab.
             if s.tabs.tabs.len() == 1 && s.tabs.active_url() == "blood://newtab" {
@@ -197,6 +224,61 @@ priv fn persist_bookmark_change(
         }
         if !write_ok {
             s.status_note = "Bookmark DB sync warning"
+        }
+        conn.close()
+    }
+}
+
+priv fn persist_settings_now(mut s: BrowserState) needs { std.sys.Fs } {
+    if s.profile_db_path.is_empty() {
+        return
+    }
+    if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
+        let cfg = blue_blood.storage.settings.AppSettings {
+            dark_mode: s.dark_mode
+            vertical_tabs: s.tabs.layout is .Vertical
+            show_bookmark_bar: s.show_bookmark_bar
+            search_engine: s.search_engine
+            idle_preset: s.discarder.preset
+            https_first: s.https_upgrader.enabled
+            home_url: s.tabs.home_url.clone()
+        }
+        if (try blue_blood.storage.settings.save_app_settings(mut conn, cfg)) is .Err(_) {
+            s.status_note = "Settings save warning"
+        }
+        conn.close()
+    }
+}
+
+priv fn persist_site_pref_now(mut s: BrowserState, host: str, shields_up: bool, https_exempt: bool) needs { std.sys.Fs } {
+    if host.is_empty() {
+        return
+    }
+    let updated = for i in 0..s.site_shield_prefs.len() {
+        if s.site_shield_prefs[i].host == host {
+            s.site_shield_prefs[i].shields_up = shields_up
+            s.site_shield_prefs[i].https_exempt = https_exempt
+            break true
+        }
+    } else {
+        false
+    }
+    if !updated {
+        s.site_shield_prefs.push(blue_blood.storage.settings.SiteShieldPref {
+            host: host.clone()
+            shields_up
+            https_exempt
+        })
+    }
+    if s.profile_db_path.is_empty() {
+        return
+    }
+    if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
+        if (try blue_blood.storage.settings.save_site_shield_pref(
+            mut conn,
+            blue_blood.storage.settings.SiteShieldPref { host: host.clone(), shields_up, https_exempt },
+        )) is .Err(_) {
+            s.status_note = "Site pref save warning"
         }
         conn.close()
     }
@@ -840,6 +922,7 @@ pub fn on_with_net(
         .ToggleStripLayout => {
             s.tab_ctx_index = .None
             s.tabs.toggle_strip_layout()
+            persist_settings_now(mut s)
             s.status_note = "Switched to ${s.tabs.layout.label()}"
         }
         .DiscardTab { index } => {
@@ -854,6 +937,7 @@ pub fn on_with_net(
         }
         .CycleIdleSleepPreset => {
             s.discarder.preset = s.discarder.preset.next()
+            persist_settings_now(mut s)
             s.status_note = "Auto-Sleep Policy: ${s.discarder.preset.label()}"
         }
         .TickIdleDiscarder => {
@@ -1051,6 +1135,7 @@ pub fn on_with_net(
         }
         .CycleSearchEngine => {
             s.search_engine = s.search_engine.next()
+            persist_settings_now(mut s)
             s.status_note = "Default search: ${s.search_engine.label()}"
         }
         .CycleNewTabContainer => {
@@ -1060,24 +1145,51 @@ pub fn on_with_net(
         .ToggleShieldsActive => {
             s.tabs.toggle_shields_active()
             let up = s.tabs.tabs[s.tabs.active_index].shields_up
+            let host = blue_blood.url_util.extract_host(s.tabs.active_url())
+            let ex = s.https_upgrader.has_exception(host)
+            persist_site_pref_now(mut s, host, up, ex)
             s.status_note = if up { "Shields UP for active site" } else { "Shields DOWN for active site" }
         }
         .ToggleHttpsUpgrade => {
             s.https_upgrader.enabled = !s.https_upgrader.enabled
+            persist_settings_now(mut s)
             s.status_note = if s.https_upgrader.enabled { "HTTPS-First Upgrade ON" } else { "HTTPS-First Upgrade OFF" }
         }
         .ToggleHttpsExceptionActive => {
             let host = blue_blood.url_util.extract_host(s.tabs.active_url())
+            let up = s.tabs.active_index >= s.tabs.tabs.len() || s.tabs.tabs[s.tabs.active_index].shields_up
             if s.https_upgrader.has_exception(host) {
                 s.https_upgrader.remove_exception(host)
+                persist_site_pref_now(mut s, host, up, false)
                 s.status_note = "Removed HTTPS exception for $host"
             } else {
                 s.https_upgrader.add_exception(host)
+                persist_site_pref_now(mut s, host, up, true)
                 s.status_note = "Added HTTP fallback exception for $host"
+            }
+        }
+        .AddCustomShieldRule { rule } => {
+            let clean = rule.trim()
+            if s.blocker.add_rule(clean) {
+                s.custom_shield_rules.push(clean.clone())
+                if !s.profile_db_path.is_empty() {
+                    if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
+                        if (try blue_blood.storage.settings.save_custom_shield_rule(mut conn, clean)) is .Err(_) {
+                            s.status_note = "Custom rule save warning"
+                        }
+                        conn.close()
+                    }
+                }
+                s.status_note = "Added custom Shields rule: $clean"
+                s.toast_text = "Shields rule active: $clean"
+                cmds.after(std.time.millis(2200), .DismissToast)
+            } else {
+                s.status_note = "Ignored invalid or duplicate rule: $clean"
             }
         }
         .ToggleBookmarkBar => {
             s.show_bookmark_bar = !s.show_bookmark_bar
+            persist_settings_now(mut s)
         }
         .ToggleBookmarkActive => {
             toggle_active_bookmark(mut s)
@@ -1457,6 +1569,7 @@ pub fn on_with_net(
         }
         .ToggleTheme => {
             s.dark_mode = !s.dark_mode
+            persist_settings_now(mut s)
         }
         .QuitApp => {
             let _ = persist_session_now(mut s)

@@ -1,0 +1,187 @@
+namespace blue_blood.storage.settings
+
+/// Persisted browser preferences stored in SQLite `app_settings`.
+@derive(Eq, Show)
+pub struct AppSettings {
+    pub dark_mode: bool
+    pub vertical_tabs: bool
+    pub show_bookmark_bar: bool
+    pub search_engine: blue_blood.url_util.SearchEngine
+    pub idle_preset: blue_blood.discarder.IdlePreset
+    pub https_first: bool
+    pub home_url: str
+}
+
+/// Persisted per-host Shields & HTTPS exception record stored in SQLite `shields_site_prefs`.
+@derive(Eq, Show)
+pub struct SiteShieldPref {
+    pub host: str
+    pub shields_up: bool
+    pub https_exempt: bool
+}
+
+pub fn AppSettings.defaults() -> AppSettings {
+    AppSettings {
+        dark_mode: true
+        vertical_tabs: false
+        show_bookmark_bar: true
+        search_engine: .BraveSearch
+        idle_preset: .FiveMin
+        https_first: true
+        home_url: "blood://newtab"
+    }
+}
+
+priv fn bool_to_str(b: bool) -> str {
+    if b { "1" } else { "0" }
+}
+
+priv fn str_to_bool(s: str, fallback: bool) -> bool {
+    if s == "1" || s == "true" {
+        true
+    } else if s == "0" || s == "false" {
+        false
+    } else {
+        fallback
+    }
+}
+
+priv fn engine_to_str(e: blue_blood.url_util.SearchEngine) -> str {
+    match e {
+        .BraveSearch => "brave"
+        .DuckDuckGo => "ddg"
+        .Google => "google"
+    }
+}
+
+priv fn str_to_engine(s: str) -> blue_blood.url_util.SearchEngine {
+    match s {
+        "ddg" => .DuckDuckGo
+        "google" => .Google
+        _ => .BraveSearch
+    }
+}
+
+priv fn preset_to_str(p: blue_blood.discarder.IdlePreset) -> str {
+    match p {
+        .Off => "off"
+        .OneMin => "1m"
+        .FiveMin => "5m"
+        .FifteenMin => "15m"
+    }
+}
+
+priv fn str_to_preset(s: str) -> blue_blood.discarder.IdlePreset {
+    match s {
+        "off" => .Off
+        "1m" => .OneMin
+        "15m" => .FifteenMin
+        _ => .FiveMin
+    }
+}
+
+priv fn upsert_kv(mut db: bsqlite.Database, k: str, v: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params(
+        "INSERT OR REPLACE INTO app_settings (k, v) VALUES (?, ?)",
+        [blue_blood.storage.db.val_text(k), blue_blood.storage.db.val_text(v)],
+    )?
+}
+
+/// Save all browser settings atomically into SQLite `app_settings`.
+pub fn save_app_settings(mut db: bsqlite.Database, cfg: AppSettings) needs { std.sys.Fs } fails { bsqlite.Error } {
+    upsert_kv(mut db, "dark_mode", bool_to_str(cfg.dark_mode))?
+    upsert_kv(mut db, "vertical_tabs", bool_to_str(cfg.vertical_tabs))?
+    upsert_kv(mut db, "show_bookmark_bar", bool_to_str(cfg.show_bookmark_bar))?
+    upsert_kv(mut db, "search_engine", engine_to_str(cfg.search_engine))?
+    upsert_kv(mut db, "idle_preset", preset_to_str(cfg.idle_preset))?
+    upsert_kv(mut db, "https_first", bool_to_str(cfg.https_first))?
+    let home = if cfg.home_url.trim().is_empty() { "blood://newtab" } else { cfg.home_url.trim() }
+    upsert_kv(mut db, "home_url", home)?
+}
+
+/// Load persisted browser settings from SQLite `app_settings`, falling back to defaults for unset keys.
+pub fn load_app_settings(mut db: bsqlite.Database) -> AppSettings needs { std.sys.Fs } fails { bsqlite.Error } {
+    let cfg = AppSettings.defaults()
+    let rs = db.query("SELECT k, v FROM app_settings")?
+    for row in rs.rows {
+        let k = blue_blood.storage.db.col_str(row, 0)
+        let v = blue_blood.storage.db.col_str(row, 1)
+        match k {
+            "dark_mode" => cfg.dark_mode = str_to_bool(v, cfg.dark_mode)
+            "vertical_tabs" => cfg.vertical_tabs = str_to_bool(v, cfg.vertical_tabs)
+            "show_bookmark_bar" => cfg.show_bookmark_bar = str_to_bool(v, cfg.show_bookmark_bar)
+            "search_engine" => cfg.search_engine = str_to_engine(v)
+            "idle_preset" => cfg.idle_preset = str_to_preset(v)
+            "https_first" => cfg.https_first = str_to_bool(v, cfg.https_first)
+            "home_url" => {
+                if !v.trim().is_empty() {
+                    cfg.home_url = v.trim()
+                }
+            }
+            _ => ()
+        }
+    }
+    cfg
+}
+
+/// Persist per-host Shields & HTTPS exemption toggle into `shields_site_prefs`.
+pub fn save_site_shield_pref(
+    mut db: bsqlite.Database,
+    pref: SiteShieldPref,
+) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let host = pref.host.trim()
+    if host.is_empty() {
+        return
+    }
+    let _ = db.exec_params(
+        "INSERT OR REPLACE INTO shields_site_prefs (host, shields_up, https_exempt) VALUES (?, ?, ?)",
+        [
+            blue_blood.storage.db.val_text(host),
+            blue_blood.storage.db.val_int(if pref.shields_up { 1 } else { 0 }),
+            blue_blood.storage.db.val_int(if pref.https_exempt { 1 } else { 0 }),
+        ],
+    )?
+}
+
+/// Load all persisted per-host Shields & HTTPS exemption rows.
+pub fn load_site_shield_prefs(
+    mut db: bsqlite.Database,
+) -> Vec<SiteShieldPref> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query("SELECT host, shields_up, https_exempt FROM shields_site_prefs ORDER BY host ASC")?
+    let out: Vec<SiteShieldPref> = Vec.with_capacity<SiteShieldPref>(rs.rows.len())
+    for row in rs.rows {
+        out.push(SiteShieldPref {
+            host: blue_blood.storage.db.col_str(row, 0)
+            shields_up: blue_blood.storage.db.col_i64(row, 1) != 0
+            https_exempt: blue_blood.storage.db.col_i64(row, 2) != 0
+        })
+    }
+    out
+}
+
+/// Save a user-authored custom EasyList filter rule into SQLite.
+pub fn save_custom_shield_rule(
+    mut db: bsqlite.Database,
+    rule: str,
+) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let clean = rule.trim()
+    if clean.is_empty() {
+        return
+    }
+    let _ = db.exec_params(
+        "INSERT OR IGNORE INTO custom_shield_rules (rule) VALUES (?)",
+        [blue_blood.storage.db.val_text(clean)],
+    )?
+}
+
+/// Load all persisted custom EasyList rules from SQLite.
+pub fn load_custom_shield_rules(
+    mut db: bsqlite.Database,
+) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query("SELECT rule FROM custom_shield_rules ORDER BY rule ASC")?
+    let out: Vec<str> = Vec.with_capacity<str>(rs.rows.len())
+    for row in rs.rows {
+        out.push(blue_blood.storage.db.col_str(row, 0))
+    }
+    out
+}

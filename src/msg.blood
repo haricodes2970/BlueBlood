@@ -55,6 +55,7 @@ pub enum Msg {
     ToggleShieldsActive
     ToggleHttpsUpgrade
     ToggleHttpsExceptionActive
+    AddCustomShieldRule { rule: str }
     ToggleBookmarkBar
     ToggleBookmarkActive
     ExportBookmarksJson
