@@ -1,0 +1,55 @@
+namespace blue_blood.css.parser_tests
+
+test "parses stylesheet selectors, specificity, colors via pkg/svg, and lengths" {
+    let css = """
+/* Header comment */
+@media (max-width: 600px) { .mobile { display: none; } }
+body { background-color: #090909; color: #f8fafc; font-size: 16px; }
+#hero, h1.title { font-size: 2rem; font-weight: bold; padding: 12px; display: flex; flex-direction: row; gap: 8px; }
+.card { border: 2px solid crimson; border-radius: 6px; margin: 10px !important; }
+"""
+    let sheet = blue_blood.css.parser.parse_stylesheet(css)
+    assert sheet.rules.len() == 3
+
+    // Rule 0: body
+    assert sheet.rules[0].selectors.len() == 1
+    assert sheet.rules[0].selectors[0].specificity == 1
+    assert sheet.rules[0].decls.len() == 3
+
+    // Rule 1: #hero (100) and h1.title (11)
+    assert sheet.rules[1].selectors.len() == 2
+    assert sheet.rules[1].selectors[0].specificity == 100
+    assert sheet.rules[1].selectors[0].id_name == "hero"
+    assert sheet.rules[1].selectors[1].specificity == 11
+    assert sheet.rules[1].selectors[1].class_name == "title"
+    assert sheet.rules[1].decls.len() == 6
+
+    // Rule 2: .card (10)
+    assert sheet.rules[2].selectors[0].specificity == 10
+    assert sheet.rules[2].decls.len() == 4
+}
+
+test "HTML5 parser captures embedded <style> blocks and inline style attributes for CSS parser" {
+    let html_bytes: [u8] = """
+<!doctype html>
+<html>
+  <head><style>.banner { display: none; } h1 { color: #ff0000; }</style></head>
+  <body><h1 style="padding: 8px; font-size: 24px">Blue Blood CSS</h1></body>
+</html>
+"""
+    let dom = blue_blood.dom.html_parser.parse_html(html_bytes, "https://blueblood.dev/")
+    assert dom.style_sheets.len() == 1
+
+    let sheet = blue_blood.css.parser.parse_dom_stylesheets(dom)
+    assert sheet.rules.len() == 2
+
+    let found_inline: bool = false
+    for node in dom.nodes {
+        if (node.kind is .Element { tag: .H1 }) && !node.style_attr.is_empty() {
+            let inline_decls = blue_blood.css.parser.parse_declarations(node.style_attr)
+            assert inline_decls.len() == 2
+            found_inline = true
+        }
+    }
+    assert found_inline
+}

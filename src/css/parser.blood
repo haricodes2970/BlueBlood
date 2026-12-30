@@ -1,0 +1,506 @@
+namespace blue_blood.css.parser
+
+pub const MAX_CSS_RULES: u64 = 2048
+
+/// Supported CSS `display` modes for Blue Blood's Phase 4 Box/Flex layout solver.
+@derive(Copy, Eq, Show)
+pub enum DisplayKind {
+    Block
+    Inline
+    Flex
+    None
+}
+
+/// Supported CSS `flex-direction` axes.
+@derive(Copy, Eq, Show)
+pub enum FlexDir {
+    Row
+    Column
+}
+
+/// Parsed CSS property declaration.
+@derive(Copy, Eq)
+pub enum CssProp {
+    Display { kind: DisplayKind }
+    FlexDirection { dir: FlexDir }
+    Color { rgba: svg.Rgba8 }
+    Background { rgba: svg.Rgba8 }
+    FontSizePx { px: f32 }
+    FontBold { bold: bool }
+    MarginPx { px: f32 }
+    PaddingPx { px: f32 }
+    BorderPx { px: f32 }
+    BorderColor { rgba: svg.Rgba8 }
+    RadiusPx { px: f32 }
+    GapPx { px: f32 }
+    WidthPx { px: f32 }
+    HeightPx { px: f32 }
+}
+
+/// Single simple/compound CSS selector (`tag`, `.class`, `#id`, `tag.class`, `*`) with W3C specificity.
+@derive(Eq, Show)
+pub struct Selector {
+    pub tag: Option<blue_blood.dom.tree.TagKind>
+    pub id_name: str
+    pub class_name: str
+    pub universal: bool
+    pub specificity: u32
+}
+
+/// One CSS rule (`selector1, selector2 { prop: val; ... }`).
+pub struct CssRule {
+    pub selectors: Vec<Selector>
+    pub decls: Vec<CssProp>
+    pub order: u32
+}
+
+/// Parsed stylesheet owning a flat vector of rules.
+pub struct Stylesheet {
+    pub rules: Vec<CssRule>
+}
+
+pub fn Stylesheet.empty() -> Stylesheet {
+    Stylesheet { rules: [] }
+}
+
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+}
+
+priv fn lower_str(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        out.push_byte(ascii_lower(b[i]))
+    }
+    out.to_str() ?? ""
+}
+
+priv fn tag_from_css_name(name: str) -> Option<blue_blood.dom.tree.TagKind> {
+    match name {
+        "html" => .Some(.Html)
+        "body" => .Some(.Body)
+        "main" => .Some(.Main)
+        "article" => .Some(.Article)
+        "section" => .Some(.Section)
+        "nav" => .Some(.Nav)
+        "header" => .Some(.Header)
+        "footer" => .Some(.Footer)
+        "aside" => .Some(.Aside)
+        "h1" => .Some(.H1)
+        "h2" => .Some(.H2)
+        "h3" => .Some(.H3)
+        "h4" => .Some(.H4)
+        "h5" => .Some(.H5)
+        "h6" => .Some(.H6)
+        "p" => .Some(.P)
+        "div" => .Some(.Div)
+        "span" => .Some(.Span)
+        "a" => .Some(.A)
+        "ul" => .Some(.Ul)
+        "ol" => .Some(.Ol)
+        "li" => .Some(.Li)
+        "pre" => .Some(.Pre)
+        "code" => .Some(.Code)
+        "blockquote" => .Some(.Blockquote)
+        "img" => .Some(.Img)
+        "hr" => .Some(.Hr)
+        "strong" | "b" => .Some(.Strong)
+        "em" | "i" => .Some(.Em)
+        _ => .None
+    }
+}
+
+priv fn strip_css_comments(src: str) -> str {
+    let b: [u8] = src
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i: u64 = 0
+    while i < n {
+        if i + 1 < n && b[i] == '/' && b[i + 1] == '*' {
+            i += 2
+            while i + 1 < n && !(b[i] == '*' && b[i + 1] == '/') {
+                i += 1
+            }
+            if i + 1 < n {
+                i += 2
+            } else {
+                i = n
+            }
+        } else {
+            out.push_byte(b[i])
+            i += 1
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn strip_important(val: str) -> str {
+    let trimmed = val.trim()
+    let low = lower_str(trimmed)
+    if low.ends_with("!important") && trimmed.len() >= 10 {
+        trimmed[0..(trimmed.len() - 10)].trim()
+    } else {
+        trimmed
+    }
+}
+
+/// Parse a CSS length token (`16px`, `1.5rem`, `2em`, `12pt`, `0`) into CSS pixels.
+pub fn parse_length_px(raw: str) -> Option<f32> {
+    let cleaned = strip_important(raw)
+    if cleaned.is_empty() {
+        return .None
+    }
+    // For shorthand `margin: 12px 16px`, read the first whitespace-separated token.
+    let first = cleaned.split(" ")[0].trim()
+    let low = lower_str(first)
+    if low == "0" || low == "auto" {
+        return if low == "0" { .Some(0.0) } else { .None }
+    }
+    let scale: f64 = if low.ends_with("px") {
+        1.0
+    } else if low.ends_with("rem") || low.ends_with("em") {
+        16.0
+    } else if low.ends_with("pt") {
+        1.3333
+    } else {
+        0.0
+    }
+    if scale == 0.0 {
+        return .None
+    }
+    let suffix_len: u64 = if low.ends_with("rem") { 3 } else { 2 }
+    if low.len() <= suffix_len {
+        return .None
+    }
+    let num_str = low[0..(low.len() - suffix_len)].clone()
+    match (try std.num.parse_f64(num_str)) {
+        .Ok(v) => {
+            let px = (v * scale).to_f32()
+            if px < 0.0 { .Some(0.0) } else { .Some(px) }
+        }
+        .Err(_) => .None
+    }
+}
+
+/// Parse a CSS color (`#fff`, `#1e293b`, `crimson`, `rgb(10, 20, 30)`) reusing `pkg/svg`.
+pub fn parse_css_color(raw: str) -> Option<svg.Rgba8> {
+    let cleaned = strip_important(raw)
+    if cleaned.is_empty() {
+        return .None
+    }
+    let bytes: [u8] = cleaned
+    svg.parse_color(bytes, svg.Span { start: 0, end: bytes.len() })
+}
+
+priv fn parse_border_shorthand(val: str, mut out: Vec<CssProp>) {
+    let cleaned = strip_important(val)
+    let tokens = cleaned.split(" ")
+    for tok in tokens {
+        let t = tok.trim()
+        if t.is_empty() {
+            continue
+        }
+        if parse_length_px(t) is .Some(w) {
+            out.push(.BorderPx { px: w })
+        } else if parse_css_color(t) is .Some(rgba) {
+            out.push(.BorderColor { rgba })
+        }
+    }
+}
+
+/// Parse a CSS declaration block (`color: #fff; display: flex; gap: 12px`).
+pub fn parse_declarations(raw_block: str) -> Vec<CssProp> {
+    let no_comments = strip_css_comments(raw_block)
+    let decls: Vec<CssProp> = []
+    let parts = no_comments.split(";")
+    for part in parts {
+        let item = part.trim()
+        if item.is_empty() {
+            continue
+        }
+        let b: [u8] = item
+        let colon: Option<u64> = loop (i: u64 = 0) {
+            if i >= b.len() {
+                break .None
+            }
+            if b[i] == ':' {
+                break .Some(i)
+            }
+            continue(i + 1)
+        }
+        let .Some(c_idx) = colon else { continue }
+        let prop = lower_str(item[0..c_idx].trim())
+        let val = strip_important(item[(c_idx + 1)..item.len()].clone())
+        if prop.is_empty() || val.is_empty() {
+            continue
+        }
+        let val_low = lower_str(val)
+
+        match prop {
+            "display" => {
+                match val_low {
+                    "block" => decls.push(.Display { kind: .Block })
+                    "inline" | "inline-block" => decls.push(.Display { kind: .Inline })
+                    "flex" | "inline-flex" => decls.push(.Display { kind: .Flex })
+                    "none" => decls.push(.Display { kind: .None })
+                    _ => ()
+                }
+            }
+            "flex-direction" => {
+                match val_low {
+                    "row" | "row-reverse" => decls.push(.FlexDirection { dir: .Row })
+                    "column" | "column-reverse" => decls.push(.FlexDirection { dir: .Column })
+                    _ => ()
+                }
+            }
+            "color" => {
+                if parse_css_color(val) is .Some(rgba) {
+                    decls.push(.Color { rgba })
+                }
+            }
+            "background" | "background-color" => {
+                if parse_css_color(val) is .Some(rgba) {
+                    decls.push(.Background { rgba })
+                }
+            }
+            "font-size" => {
+                if parse_length_px(val) is .Some(px) {
+                    decls.push(.FontSizePx { px })
+                }
+            }
+            "font-weight" => {
+                let is_bold = val_low == "bold" || val_low == "700" || val_low == "600" || val_low == "800" || val_low == "900"
+                decls.push(.FontBold { bold: is_bold })
+            }
+            "margin" | "margin-top" | "margin-bottom" => {
+                if parse_length_px(val) is .Some(px) {
+                    decls.push(.MarginPx { px })
+                }
+            }
+            "padding" | "padding-top" | "padding-left" => {
+                if parse_length_px(val) is .Some(px) {
+                    decls.push(.PaddingPx { px })
+                }
+            }
+            "border" => parse_border_shorthand(val, mut decls)
+            "border-width" => {
+                if parse_length_px(val) is .Some(px) {
+                    decls.push(.BorderPx { px })
+                }
+            }
+            "border-color" => {
+                if parse_css_color(val) is .Some(rgba) {
+                    decls.push(.BorderColor { rgba })
+                }
+            }
+            "border-radius" => {
+                if parse_length_px(val) is .Some(px) {
+                    decls.push(.RadiusPx { px })
+                }
+            }
+            "gap" | "column-gap" | "row-gap" => {
+                if parse_length_px(val) is .Some(px) {
+                    decls.push(.GapPx { px })
+                }
+            }
+            "width" => {
+                if parse_length_px(val) is .Some(px) {
+                    decls.push(.WidthPx { px })
+                }
+            }
+            "height" => {
+                if parse_length_px(val) is .Some(px) {
+                    decls.push(.HeightPx { px })
+                }
+            }
+            _ => ()
+        }
+    }
+    decls
+}
+
+/// Parse one simple/compound CSS selector (e.g. `div.card`, `#hero`, `.btn`, `h1`, `*`).
+pub fn parse_selector(raw_sel: str) -> Option<Selector> {
+    let trimmed = raw_sel.trim()
+    if trimmed.is_empty() || trimmed.starts_with("@") {
+        return .None
+    }
+    // For descendant chains like `main .card`, match on the rightmost target segment.
+    let segs = trimmed.split(" ")
+    let target: str = ""
+    for seg in segs {
+        let s = seg.trim()
+        if !s.is_empty() && s != ">" && s != "+" && s != "~" {
+            target = s.clone()
+        }
+    }
+    if target.is_empty() {
+        return .None
+    }
+    // Strip pseudo-classes like `:hover` / `::before`.
+    let tb: [u8] = target
+    let pseudo_cut: u64 = loop (i: u64 = 0) {
+        if i >= tb.len() || tb[i] == ':' || tb[i] == '[' {
+            break i
+        }
+        continue(i + 1)
+    }
+    let core = target[0..pseudo_cut].trim()
+    if core.is_empty() {
+        return .None
+    }
+    if core == "*" {
+        return .Some(Selector {
+            tag: .None
+            id_name: ""
+            class_name: ""
+            universal: true
+            specificity: 0
+        })
+    }
+
+    let cb: [u8] = core
+    let n = cb.len()
+    let tag_part: str = ""
+    let id_part: str = ""
+    let class_part: str = ""
+
+    let pos: u64 = 0
+    if cb[0] != '.' && cb[0] != '#' {
+        let start = pos
+        while pos < n && cb[pos] != '.' && cb[pos] != '#' {
+            pos += 1
+        }
+        tag_part = lower_str(core[start..pos].clone())
+    }
+    while pos < n {
+        let marker = cb[pos]
+        pos += 1
+        let start = pos
+        while pos < n && cb[pos] != '.' && cb[pos] != '#' {
+            pos += 1
+        }
+        let ident = core[start..pos].clone()
+        if marker == '#' && id_part.is_empty() {
+            id_part = move ident
+        } else if marker == '.' && class_part.is_empty() {
+            class_part = move ident
+        }
+    }
+
+    let parsed_tag: Option<blue_blood.dom.tree.TagKind> = if tag_part.is_empty() {
+        .None
+    } else {
+        tag_from_css_name(tag_part)
+    }
+    if !tag_part.is_empty() && parsed_tag is .None {
+        return .None
+    }
+
+    let spec: u32 = (if !id_part.is_empty() { 100u32 } else { 0u32 })
+        + (if !class_part.is_empty() { 10u32 } else { 0u32 })
+        + (if parsed_tag is .Some(_) { 1u32 } else { 0u32 })
+    if spec == 0 {
+        return .None
+    }
+    .Some(Selector {
+        tag: parsed_tag
+        id_name: id_part
+        class_name: class_part
+        universal: false
+        specificity: spec
+    })
+}
+
+/// Parse a full CSS stylesheet into flat `CssRule`s, skipping `@media`/`@keyframes` blocks safely.
+pub fn parse_stylesheet(css_text: str) -> Stylesheet {
+    let clean = strip_css_comments(css_text)
+    let b: [u8] = clean
+    let n = b.len()
+    let rules: Vec<CssRule> = []
+    let pos: u64 = 0
+    let order: u32 = 0
+
+    while pos < n && rules.len() < MAX_CSS_RULES {
+        while pos < n && (b[pos] == ' ' || b[pos] == '\t' || b[pos] == '\r' || b[pos] == '\n') {
+            pos += 1
+        }
+        if pos >= n {
+            break
+        }
+        // Skip @-rules cleanly (balanced braces or semicolon-terminated).
+        if b[pos] == '@' {
+            while pos < n && b[pos] != '{' && b[pos] != ';' {
+                pos += 1
+            }
+            if pos < n && b[pos] == ';' {
+                pos += 1
+            } else if pos < n && b[pos] == '{' {
+                let depth: u64 = 1
+                pos += 1
+                while pos < n && depth > 0 {
+                    if b[pos] == '{' {
+                        depth += 1
+                    } else if b[pos] == '}' {
+                        depth -= 1
+                    }
+                    pos += 1
+                }
+            }
+            continue
+        }
+
+        let sel_start = pos
+        while pos < n && b[pos] != '{' {
+            pos += 1
+        }
+        if pos >= n {
+            break
+        }
+        let sel_raw = clean[sel_start..pos].trim()
+        pos += 1
+        let decl_start = pos
+        while pos < n && b[pos] != '}' {
+            pos += 1
+        }
+        let decl_raw = clean[decl_start..pos].clone()
+        if pos < n {
+            pos += 1
+        }
+
+        let decls = parse_declarations(decl_raw)
+        if decls.is_empty() {
+            continue
+        }
+        let sels: Vec<Selector> = []
+        for s_item in sel_raw.split(",") {
+            if parse_selector(s_item) is .Some(parsed) {
+                sels.push(move parsed)
+            }
+        }
+        if !sels.is_empty() {
+            rules.push(CssRule {
+                selectors: move sels
+                decls: move decls
+                order
+            })
+            order += 1
+        }
+    }
+
+    Stylesheet { rules }
+}
+
+/// Merge all `<style>` sheets embedded in `dom` into a single `Stylesheet`.
+pub fn parse_dom_stylesheets(dom: blue_blood.dom.tree.DomTree) -> Stylesheet {
+    if dom.style_sheets.is_empty() {
+        return Stylesheet.empty()
+    }
+    let combined = std.bytes.Bytes.with_capacity(1024)
+    for sheet in dom.style_sheets {
+        combined.push_str(sheet)
+        combined.push_byte('\n')
+    }
+    parse_stylesheet(combined.to_str() ?? "")
+}

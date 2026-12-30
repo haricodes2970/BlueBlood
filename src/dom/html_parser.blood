@@ -82,7 +82,7 @@ priv fn is_void_html_tag(name: str) -> bool {
 
 priv fn is_skip_raw_tag(name: str) -> bool {
     match name {
-        "script" | "style" | "noscript" | "template" | "svg" => true
+        "script" | "noscript" | "template" | "svg" => true
         _ => false
     }
 }
@@ -342,6 +342,7 @@ priv fn collapse_ws_decoded(raw: str, preserve_ws: bool) -> str {
 priv struct ParsedAttrs {
     id_attr: str
     class_attr: str
+    style_attr: str
     href_attr: str
     src_attr: str
     alt_attr: str
@@ -358,6 +359,7 @@ priv fn parse_tag_attrs(
     let n = data.len()
     let id_attr: str = ""
     let class_attr: str = ""
+    let style_attr: str = ""
     let href_attr: str = ""
     let src_attr: str = ""
     let alt_attr: str = ""
@@ -423,6 +425,7 @@ priv fn parse_tag_attrs(
         match key_lower {
             "id" => id_attr = move val_str
             "class" => class_attr = move val_str
+            "style" => style_attr = move val_str
             "href" => href_attr = move val_str
             "src" => src_attr = move val_str
             "alt" => alt_attr = move val_str
@@ -433,6 +436,7 @@ priv fn parse_tag_attrs(
     ParsedAttrs {
         id_attr
         class_attr
+        style_attr
         href_attr
         src_attr
         alt_attr
@@ -536,6 +540,25 @@ pub fn parse_html(data: [u8], base_url: str) -> blue_blood.dom.tree.DomTree {
                 let attrs = parse_tag_attrs(data, t_end, mut name_scratch, mut val_scratch)
                 pos = attrs.next_pos
 
+                if tag_name == "style" {
+                    if !attrs.self_closing {
+                        let style_end = match find_subslice_ci(data, pos, "</style") {
+                            .Some(close_pos) => close_pos
+                            .None => n
+                        }
+                        if style_end > pos && style_end - pos <= 262_144 && dom.style_sheets.len() < 32 {
+                            let css_buf = std.bytes.Bytes.with_capacity(style_end - pos)
+                            css_buf.push_bytes(data[pos..style_end])
+                            let css_str = (css_buf.to_str() ?? "").trim()
+                            if !css_str.is_empty() {
+                                dom.style_sheets.push(move css_str)
+                            }
+                        }
+                        pos = skip_raw_element(data, pos, tag_name)
+                    }
+                    continue
+                }
+
                 if is_skip_raw_tag(tag_name) {
                     if !attrs.self_closing {
                         pos = skip_raw_element(data, pos, tag_name)
@@ -566,8 +589,13 @@ pub fn parse_html(data: [u8], base_url: str) -> blue_blood.dom.tree.DomTree {
                     attrs.class_attr,
                     resolved_href,
                 )
-                if tag_kind is .Img && !attrs.alt_attr.is_empty() && node_id != blue_blood.dom.tree.NO_NODE {
-                    dom.nodes[node_id.to_u64()].text = attrs.alt_attr
+                if node_id != blue_blood.dom.tree.NO_NODE {
+                    if !attrs.style_attr.is_empty() {
+                        dom.nodes[node_id.to_u64()].style_attr = attrs.style_attr
+                    }
+                    if tag_kind is .Img && !attrs.alt_attr.is_empty() {
+                        dom.nodes[node_id.to_u64()].text = attrs.alt_attr
+                    }
                 }
 
                 if !attrs.self_closing
