@@ -1,0 +1,131 @@
+namespace blue_blood.storage.vault
+
+/// Typed error surfaced by encrypted secret vault operations.
+@derive(Copy, Eq, Show)
+pub enum VaultError {
+    Crypto
+    Db
+    BadHex
+}
+
+priv fn hex_val(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' {
+        .Some(b - '0')
+    } else if b >= 'a' && b <= 'f' {
+        .Some(10u8 + (b - 'a'))
+    } else if b >= 'A' && b <= 'F' {
+        .Some(10u8 + (b - 'A'))
+    } else {
+        .None
+    }
+}
+
+priv fn hex_to_bytes(hex: str) -> Vec<u8> fails { VaultError } {
+    let raw: [u8] = hex
+    if raw.len() % 2 != 0 {
+        fail VaultError.BadHex
+    }
+    let out: Vec<u8> = Vec.with_capacity<u8>(raw.len() / 2)
+    let i: u64 = 0
+    while i < raw.len() {
+        let .Some(hi) = hex_val(raw[i]) else { fail VaultError.BadHex }
+        let .Some(lo) = hex_val(raw[i + 1]) else { fail VaultError.BadHex }
+        out.push((hi << 4u8) | lo)
+        i += 2
+    }
+    out
+}
+
+/// Derive a 32-byte AES-256 master key from a `std.Redacted<str>` passphrase using PBKDF2-HMAC-SHA-256.
+pub fn derive_master_key(
+    passphrase: std.Redacted<str>,
+    salt: [u8],
+    iterations: u32,
+) -> [u8; 32] needs { crypto.Crypto } fails { VaultError } {
+    let pw_str = std.Redacted.expose(passphrase)
+    let pw_bytes: [u8] = pw_str
+    let key: [u8; 32] = [0u8; 32]
+    let derived = try crypto.Crypto.pbkdf2_sha256_into(pw_bytes, salt, iterations, mut key)
+    match derived {
+        .Ok(_) => key
+        .Err(_) => fail VaultError.Crypto
+    }
+}
+
+/// Seal a `std.Redacted<str>` secret with AES-256-GCM (binding `origin|username` as AAD) and store ciphertext in SQLite.
+/// Plaintext secrets never touch disk or SQLite rows.
+pub fn store_secret(
+    mut db: bsqlite.Database,
+    key: [u8; 32],
+    origin: str,
+    username: str,
+    secret: std.Redacted<str>,
+    nonce: [u8; 12],
+) needs { std.sys.Fs, crypto.Crypto } fails { VaultError } {
+    let aad_str = "$origin|$username"
+    let aad: [u8] = aad_str
+    let plain_str = std.Redacted.expose(secret)
+    let plain: [u8] = plain_str
+    let sealed: Vec<u8> = []
+    match (try crypto.Crypto.aes_gcm_seal_into(key, nonce, aad, plain, mut sealed)) {
+        .Ok(_) => ()
+        .Err(_) => fail VaultError.Crypto
+    }
+    let nonce_hex = blue_blood.storage.downloads.bytes_to_hex(nonce)
+    let ct_hex = blue_blood.storage.downloads.bytes_to_hex(sealed.view_of())
+    let saved = try db.exec_params(
+        "INSERT OR REPLACE INTO vault_entries (origin, username, nonce_hex, ciphertext_hex) VALUES (?, ?, ?, ?)",
+        [
+            blue_blood.storage.db.val_text(origin),
+            blue_blood.storage.db.val_text(username),
+            blue_blood.storage.db.val_text(nonce_hex),
+            blue_blood.storage.db.val_text(ct_hex),
+        ],
+    )
+    if saved is .Err(_) {
+        fail VaultError.Db
+    }
+}
+
+/// Open and authenticate an encrypted SQLite vault entry, returning `std.Redacted<str>` on success.
+/// Fails closed (`VaultError.Crypto`) on wrong key, tampered tag, or cross-origin AAD mismatch.
+pub fn load_secret(
+    mut db: bsqlite.Database,
+    key: [u8; 32],
+    origin: str,
+    username: str,
+) -> Option<std.Redacted<str>> needs { std.sys.Fs, crypto.Crypto } fails { VaultError } {
+    let rs = match (try db.query_params(
+        "SELECT nonce_hex, ciphertext_hex FROM vault_entries WHERE origin = ? AND username = ?",
+        [
+            blue_blood.storage.db.val_text(origin),
+            blue_blood.storage.db.val_text(username),
+        ],
+    )) {
+        .Ok(r) => r
+        .Err(_) => fail VaultError.Db
+    }
+    if rs.rows.is_empty() {
+        return .None
+    }
+    let nonce_vec = hex_to_bytes(blue_blood.storage.db.col_str(rs.rows[0], 0))?
+    let ct_vec = hex_to_bytes(blue_blood.storage.db.col_str(rs.rows[0], 1))?
+    if nonce_vec.len() != 12 {
+        fail VaultError.BadHex
+    }
+    let nonce: [u8; 12] = [0u8; 12]
+    for i in 0..12 {
+        nonce[i] = nonce_vec[i]
+    }
+    let aad_str = "$origin|$username"
+    let aad: [u8] = aad_str
+    let plain_vec: Vec<u8> = []
+    match (try crypto.Crypto.aes_gcm_open_into(key, nonce, aad, ct_vec.view_of(), mut plain_vec)) {
+        .Ok(_) => ()
+        .Err(_) => fail VaultError.Crypto
+    }
+    let b = std.bytes.Bytes.with_capacity(plain_vec.len())
+    b.push_bytes(plain_vec.view_of())
+    let plain_str = b.to_str() ?? ""
+    .Some(std.Redacted.new(move plain_str))
+}

@@ -1,0 +1,59 @@
+namespace blue_blood.storage.vault_tests
+
+test "AES-256-GCM + PBKDF2 + std.Redacted vault seals secrets and fails closed on wrong key" {
+    provide { std.sys.MemFs(), crypto.Unaudited } {
+        let .Ok(conn) = (try blue_blood.storage.db.open_and_migrate("/mem/vault.db")) else {
+            assert false
+            return
+        }
+
+        let salt: [u8] = "blueblood-vault-salt-v1"
+        let master_pw = std.Redacted.new("correct-horse-battery-staple")
+        let wrong_pw = std.Redacted.new("wrong-passphrase")
+
+        let .Ok(key_ok) = (try blue_blood.storage.vault.derive_master_key(master_pw, salt, 1000)) else {
+            conn.close()
+            assert false
+            return
+        }
+        let .Ok(key_bad) = (try blue_blood.storage.vault.derive_master_key(wrong_pw, salt, 1000)) else {
+            conn.close()
+            assert false
+            return
+        }
+
+        let nonce: [u8; 12] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8]
+        let secret = std.Redacted.new("ghp_BlueBloodTopSecretToken99")
+        let stored = try blue_blood.storage.vault.store_secret(
+            mut conn,
+            key_ok,
+            "https://github.com",
+            "hari",
+            secret,
+            nonce,
+        )
+        assert stored is .Ok(_)
+
+        // Correct key authenticates and unseals into std.Redacted<str>.
+        let opened = try blue_blood.storage.vault.load_secret(mut conn, key_ok, "https://github.com", "hari")
+        assert opened is .Ok(_)
+        if opened is .Ok(.Some(unsealed)) {
+            assert unsealed.eq_str("ghp_BlueBloodTopSecretToken99")
+            assert !unsealed.eq_str("wrong-token")
+        } else {
+            conn.close()
+            assert false
+            return
+        }
+
+        // Wrong key fails closed with VaultError.Crypto.
+        let rejected = try blue_blood.storage.vault.load_secret(mut conn, key_bad, "https://github.com", "hari")
+        assert rejected is .Err(.Crypto)
+
+        // Unknown origin returns .None cleanly.
+        let missing = try blue_blood.storage.vault.load_secret(mut conn, key_ok, "https://other.org", "hari")
+        assert missing is .Ok(.None)
+
+        conn.close()
+    }
+}
