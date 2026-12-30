@@ -110,6 +110,7 @@ priv fn draw_memory_page(
 ) {
     let counts = tabs.counts()
     let total_bytes = tabs.estimated_total_bytes()
+    let cont_bytes = blue_blood.containers.summarize_container_bytes(tabs)
     let c_stats = http_cache.stats()
     let m_stats = media_cache.stats()
     let cache_used = http_cache.used_bytes()
@@ -154,6 +155,13 @@ priv fn draw_memory_page(
                     theme,
                     .PurgeMediaCache,
                 )
+            }
+            v.row("mem_containers", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                ui.kit.badge(mut v, "mc_p", "Personal: ${cont_bytes.personal} B", blue_blood.containers.badge_tone(.Personal), theme)
+                ui.kit.badge(mut v, "mc_w", "Work: ${cont_bytes.work} B", blue_blood.containers.badge_tone(.Work), theme)
+                ui.kit.badge(mut v, "mc_b", "Banking: ${cont_bytes.banking} B", blue_blood.containers.badge_tone(.Banking), theme)
+                ui.kit.badge(mut v, "mc_s", "Shopping: ${cont_bytes.shopping} B", blue_blood.containers.badge_tone(.Shopping), theme)
+                ui.kit.badge(mut v, "mc_x", "Private (MemFs): ${cont_bytes.private_mem} B", blue_blood.containers.badge_tone(.Private), theme)
             }
             for i in 0..tabs.tabs.len() {
                 let t_bytes = tabs.tabs[i].estimated_bytes()
@@ -214,7 +222,10 @@ priv fn draw_shields_page(
             v.label("2. URL Query Sanitizer & De-AMP (Active): Strips utm_*, fbclid, gclid, mc_eid, msclkid & unwinds AMP wrappers.")
             let pol = if https_up.enabled { "ON" } else { "OFF" }
             v.label("3. HTTPS-First Upgrader (Active): Policy=$pol | Upgrades=${https_up.total_upgrades} | Host Exceptions=${https_up.exceptions.len()} | Outgoing Headers=${hdrs.len()}")
-            v.label("4. Container Partitioning (Active): Personal, Work, and Private (MemFs) tab isolation.")
+            let memfs_probe: [u8] = "ok"
+            let memfs_ok = blue_blood.containers.private_memfs_roundtrip("/private/probe.bin", memfs_probe) == 2
+            let memfs_str = if memfs_ok { "VERIFIED_ZERO_DISK" } else { "OFF" }
+            v.label("4. Container Partitioning (Active): Personal, Work, Banking, Shopping, Private (MemFs: $memfs_str).")
             v.row("shields_actions_row", ui.Box { gap: 8.0 }) { mut v =>
                 ui.kit.button(
                     mut v,

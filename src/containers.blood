@@ -1,0 +1,145 @@
+namespace blue_blood.containers
+
+/// Visual, security, and storage policy for one Multi-Account Container partition.
+@derive(Eq)
+pub struct ContainerProfile {
+    pub kind: blue_blood.tabs.ContainerKind
+    pub label: str
+    pub short_tag: str
+    pub partition_prefix: str
+    pub accent_r: u8
+    pub accent_g: u8
+    pub accent_b: u8
+    pub allow_disk: bool
+}
+
+/// Resident tab-state bytes grouped by isolation container for `blood://memory`.
+@derive(Copy, Eq, Show)
+pub struct ContainerBytes {
+    pub personal: u64
+    pub work: u64
+    pub banking: u64
+    pub shopping: u64
+    pub private_mem: u64
+}
+
+/// Return full color, label, partition key prefix, and disk policy for `kind`.
+pub fn profile_of(kind: blue_blood.tabs.ContainerKind) -> ContainerProfile {
+    match kind {
+        .Personal => ContainerProfile {
+            kind
+            label: "Personal"
+            short_tag: ""
+            partition_prefix: "P|"
+            accent_r: 56u8
+            accent_g: 189u8
+            accent_b: 248u8
+            allow_disk: true
+        }
+        .Work => ContainerProfile {
+            kind
+            label: "Work"
+            short_tag: "[Work] "
+            partition_prefix: "W|"
+            accent_r: 251u8
+            accent_g: 146u8
+            accent_b: 60u8
+            allow_disk: true
+        }
+        .Banking => ContainerProfile {
+            kind
+            label: "Banking"
+            short_tag: "[Bank] "
+            partition_prefix: "B|"
+            accent_r: 34u8
+            accent_g: 197u8
+            accent_b: 94u8
+            allow_disk: true
+        }
+        .Shopping => ContainerProfile {
+            kind
+            label: "Shopping"
+            short_tag: "[Shop] "
+            partition_prefix: "S|"
+            accent_r: 236u8
+            accent_g: 72u8
+            accent_b: 153u8
+            allow_disk: true
+        }
+        .Private => ContainerProfile {
+            kind
+            label: "Private (MemFs)"
+            short_tag: "[Priv] "
+            partition_prefix: "X|"
+            accent_r: 168u8
+            accent_g: 85u8
+            accent_b: 247u8
+            allow_disk: false
+        }
+    }
+}
+
+/// Stable cache key prefix separating HTTP responses, cookies, and decoded media per container.
+pub fn partition_prefix(kind: blue_blood.tabs.ContainerKind) -> str {
+    profile_of(kind).partition_prefix
+}
+
+/// True only for containers permitted to touch on-disk SQLite / session persistence.
+pub fn allows_disk_persistence(kind: blue_blood.tabs.ContainerKind) -> bool {
+    profile_of(kind).allow_disk
+}
+
+/// Container accent color for color-coded tab badges and indicator strips.
+pub fn accent_color(kind: blue_blood.tabs.ContainerKind) -> ui.Color {
+    let p = profile_of(kind)
+    ui.Color.srgb(p.accent_r, p.accent_g, p.accent_b, 1.0)
+}
+
+/// Map container kind to a semantic `ui.kit.BadgeTone`.
+pub fn badge_tone(kind: blue_blood.tabs.ContainerKind) -> ui.kit.BadgeTone {
+    match kind {
+        .Personal => .Link
+        .Work => .Warn
+        .Banking => .Ok
+        .Shopping => .Accent
+        .Private => .Neutral
+    }
+}
+
+/// Aggregate estimated resident bytes across open tabs grouped by container.
+pub fn summarize_container_bytes(mgr: blue_blood.tabs.TabManager) -> ContainerBytes {
+    let out = ContainerBytes {
+        personal: 0
+        work: 0
+        banking: 0
+        shopping: 0
+        private_mem: 0
+    }
+    for t in mgr.tabs {
+        let b = t.estimated_bytes()
+        match t.container {
+            .Personal => out.personal += b
+            .Work => out.work += b
+            .Banking => out.banking += b
+            .Shopping => out.shopping += b
+            .Private => out.private_mem += b
+        }
+    }
+    out
+}
+
+/// Execute an ephemeral Private-mode storage round-trip strictly inside `std.sys.MemFs()`.
+/// Guarantees zero OS syscalls and zero bytes written to the host disk.
+pub fn private_memfs_roundtrip(virtual_path: str, payload: [u8]) -> u64 {
+    provide { std.sys.MemFs() } {
+        try {
+            std.sys.Fs.make_dir_all("/private")?
+            std.sys.Fs.write(virtual_path, payload.to_vec())?
+            let read_back = std.sys.Fs.read(virtual_path)?
+            std.sys.Fs.remove(virtual_path)?
+            read_back.len()
+        } catch {
+            std.sys.IoError { .. } => 0
+        }
+    }
+}

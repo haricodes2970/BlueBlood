@@ -190,11 +190,7 @@ pub fn HttpResponseCache.new() -> HttpResponseCache {
 }
 
 priv fn partition_key(container: blue_blood.tabs.ContainerKind, url: str) -> str {
-    let prefix = match container {
-        .Personal => "P|"
-        .Work => "W|"
-        .Private => "X|"
-    }
+    let prefix = blue_blood.containers.partition_prefix(container)
     "$prefix$url"
 }
 
@@ -210,7 +206,7 @@ pub fn HttpResponseCache.lookup(
     container: blue_blood.tabs.ContainerKind,
     url: str,
 ) -> Option<CachedResponse> {
-    if container is .Private {
+    if !blue_blood.containers.allows_disk_persistence(container) {
         return .None
     }
     let key = partition_key(container, url)
@@ -224,7 +220,7 @@ pub fn HttpResponseCache.store(
     url: str,
     move resp: CachedResponse,
 ) {
-    if container is .Private || resp.status != 200 {
+    if !blue_blood.containers.allows_disk_persistence(container) || resp.status != 200 {
         return
     }
     let weight = resp.byte_weight()

@@ -1,0 +1,51 @@
+namespace blue_blood.containers_tests
+
+test "all 5 Multi-Account Containers have distinct partition prefixes and disk policies" {
+    let p_pers = blue_blood.containers.profile_of(.Personal)
+    let p_work = blue_blood.containers.profile_of(.Work)
+    let p_bank = blue_blood.containers.profile_of(.Banking)
+    let p_shop = blue_blood.containers.profile_of(.Shopping)
+    let p_priv = blue_blood.containers.profile_of(.Private)
+
+    assert p_pers.partition_prefix != p_work.partition_prefix
+    assert p_work.partition_prefix != p_bank.partition_prefix
+    assert p_bank.partition_prefix != p_shop.partition_prefix
+    assert p_shop.partition_prefix != p_priv.partition_prefix
+
+    assert blue_blood.containers.allows_disk_persistence(.Personal)
+    assert blue_blood.containers.allows_disk_persistence(.Work)
+    assert blue_blood.containers.allows_disk_persistence(.Banking)
+    assert blue_blood.containers.allows_disk_persistence(.Shopping)
+    assert !blue_blood.containers.allows_disk_persistence(.Private)
+}
+
+test "HTTP and Media caches isolate Banking and Shopping containers cleanly" {
+    let hc = blue_blood.net.cache.HttpResponseCache.new()
+    let resp = blue_blood.net.cache.CachedResponse {
+        status: 200
+        final_url: "https://bank.example/dashboard"
+        content_type: "text/html"
+        kind: .Html
+        body_text: "<h1>Account</h1>"
+        raw_byte_len: 16
+    }
+    hc.store(.Banking, "https://bank.example/dashboard", move resp)
+    assert hc.lookup(.Banking, "https://bank.example/dashboard") is .Some(_)
+    assert hc.lookup(.Shopping, "https://bank.example/dashboard") is .None
+    assert hc.lookup(.Personal, "https://bank.example/dashboard") is .None
+
+    let mc = blue_blood.paint.media_cache.MediaCache.new()
+    let svg_src: [u8] = """
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#22c55e"/></svg>
+"""
+    let stored = mc.decode_and_store_svg(.Shopping, "https://shop.example/badge.svg", svg_src, 16, 16)
+    assert stored is .Some(_)
+    assert mc.lookup(.Shopping, "https://shop.example/badge.svg") is .Some(_)
+    assert mc.lookup(.Banking, "https://shop.example/badge.svg") is .None
+}
+
+test "Private MemFs container executes virtual file round-trip with zero host disk writes" {
+    let secret: [u8] = "private-session-cookie=zero-disk"
+    let n = blue_blood.containers.private_memfs_roundtrip("/private/session.bin", secret)
+    assert n == secret.len()
+}

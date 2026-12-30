@@ -66,11 +66,7 @@ pub fn MediaCache.new() -> MediaCache {
 }
 
 priv fn partition_key(container: blue_blood.tabs.ContainerKind, url: str) -> str {
-    let prefix = match container {
-        .Personal => "P|"
-        .Work => "W|"
-        .Private => "X|"
-    }
+    let prefix = blue_blood.containers.partition_prefix(container)
     "$prefix$url"
 }
 
@@ -126,7 +122,7 @@ pub fn MediaCache.decode_and_store_image(
         kind: .RasterImage
         rgba_pixels: final_img.pixels
     }
-    if !(container is .Private) {
+    if blue_blood.containers.allows_disk_persistence(container) {
         let weight = surf.byte_weight()
         let key = partition_key(container, url)
         let _ = mc.inner.put_weighted(move key, move surf, weight)
@@ -161,7 +157,7 @@ pub fn MediaCache.decode_and_store_svg(
         kind: .SvgVector
         rgba_pixels: rendered.pixels
     }
-    if !(container is .Private) {
+    if blue_blood.containers.allows_disk_persistence(container) {
         let weight = surf.byte_weight()
         let key = partition_key(container, url)
         let _ = mc.inner.put_weighted(move key, move surf, weight)
@@ -174,7 +170,7 @@ pub fn MediaCache.lookup(
     container: blue_blood.tabs.ContainerKind,
     url: str,
 ) -> Option<DecodedSurface> {
-    if container is .Private {
+    if !blue_blood.containers.allows_disk_persistence(container) {
         return .None
     }
     let key = partition_key(container, url)
