@@ -108,7 +108,17 @@ priv fn maybe_dispatch_live_fetch(
     if !bypass_cache {
         if s.http_cache.lookup(container, target_url) is .Some(hit) {
             s.tabs.tabs[idx].loading = false
-            s.tabs.tabs[idx].page_buffer = "[HTTP ${hit.status} | TinyLFU Cache HIT | ${hit.kind.label()} | ${hit.raw_byte_len} B]\n${hit.body_text}"
+            if hit.kind is .Html {
+                let cached_bytes: [u8] = hit.body_text
+                let parsed_dom = blue_blood.dom.html_parser.parse_html(cached_bytes, hit.final_url)
+                if !parsed_dom.title.is_empty() {
+                    s.tabs.tabs[idx].title = parsed_dom.title.clone()
+                }
+                let extracted = blue_blood.reader.speedreader.extract_document(parsed_dom, s.tabs.tabs[idx].reader_mode)
+                s.tabs.tabs[idx].dom = move parsed_dom
+                s.tabs.tabs[idx].doc_view = move extracted
+            }
+            s.tabs.tabs[idx].page_buffer = "[HTTP ${hit.status} | TinyLFU Cache HIT | ${hit.kind.label()} | ${hit.raw_byte_len} B]"
             s.status_note = "Loaded from 32 MiB TinyLFU cache: $target_url"
             return
         }
@@ -142,9 +152,18 @@ priv fn apply_fetch_success(
         raw_bytes.view_of(),
     )
     let raw_len = raw_bytes.len()
+    let cache_cap: u64 = if raw_len > 262_144 { 262_144 } else { raw_len }
     let preview_cap: u64 = if raw_len > 4096 { 4096 } else { raw_len }
-    let preview_text = match kind {
+    let cached_text = match kind {
         .Image | .Binary => "[Binary ${kind.label()} payload: $raw_len bytes received]"
+        _ => {
+            let b = std.bytes.Bytes.with_capacity(cache_cap)
+            b.push_bytes(raw_bytes.view_of()[0..cache_cap])
+            b.to_str() ?? "[Non-UTF8 text stream: $raw_len bytes]"
+        }
+    }
+    let preview_text = match kind {
+        .Image | .Binary => cached_text.clone()
         _ => {
             let b = std.bytes.Bytes.with_capacity(preview_cap)
             b.push_bytes(raw_bytes.view_of()[0..preview_cap])
@@ -167,7 +186,7 @@ priv fn apply_fetch_success(
             final_url: final_url.clone()
             content_type: content_type.clone()
             kind
-            body_text: preview_text.clone()
+            body_text: move cached_text
             raw_byte_len: raw_len
         }
         s.http_cache.store(container, final_url, move entry)
@@ -612,6 +631,7 @@ priv fn draw_toolbar(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
     let active_idx = s.tabs.active_index
     let shields_up = active_idx < s.tabs.tabs.len() && s.tabs.tabs[active_idx].shields_up
     let pinned = active_idx < s.tabs.tabs.len() && s.tabs.tabs[active_idx].pinned
+    let reader_on = active_idx < s.tabs.tabs.len() && s.tabs.tabs[active_idx].reader_mode
     let starred = s.is_active_bookmarked()
 
     let bar_style = v.style(ui.Style {
@@ -683,6 +703,22 @@ priv fn draw_toolbar(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
             ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
             theme,
             .TogglePinActive,
+        )
+        ui.kit.button(
+            mut v,
+            "btn_reader",
+            if reader_on { "Reader: ON" } else { "Reader" },
+            ui.kit.ButtonStyle { kind: if reader_on { .Primary } else { .Ghost }, size: .Sm },
+            theme,
+            .ToggleReaderMode,
+        )
+        ui.kit.button(
+            mut v,
+            "btn_find",
+            "Find",
+            ui.kit.ButtonStyle { kind: if s.find.open { .Primary } else { .Ghost }, size: .Sm },
+            theme,
+            .ToggleFindBar,
         )
         ui.kit.button(
             mut v,

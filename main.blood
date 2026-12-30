@@ -2,7 +2,7 @@ namespace blue_blood
 
 /// Diagnostic banner used by `--version` and `--smoke` CLI verification.
 pub fn banner() -> str {
-    "Blue Blood v0.2.0 (Phase 2 Async Network & Shields | Blood 0.0.27 | Zero-GC)\n"
+    "Blue Blood v0.3.0 (Phase 3 HTML5 Arena DOM & Speedreader | Blood 0.0.27 | Zero-GC)\n"
 }
 
 priv fn run_cli_smoke() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -18,7 +18,7 @@ priv fn run_cli_smoke() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } 
     0
 }
 
-priv fn run_cli_fetch(raw_target: str) -> u8 needs { std.sys.Stdio, http.Client } fails { std.sys.IoError } {
+priv fn run_cli_fetch(raw_target: str, reader_mode: bool) -> u8 needs { std.sys.Stdio, http.Client } fails { std.sys.IoError } {
     let s = blue_blood.shell.BrowserState.new()
     let resolved = blue_blood.url_util.resolve_omnibox(raw_target, s.search_engine)
     let up = s.https_upgrader.apply(resolved.url, true)
@@ -33,8 +33,11 @@ priv fn run_cli_fetch(raw_target: str) -> u8 needs { std.sys.Stdio, http.Client 
     }
     match blue_blood.net.client.execute_fetch_job(job) {
         .Success { final_url, status, content_type, encoding_used, title_hint, raw_bytes, .. } => {
-            let title = title_hint ?? "(no <title>)"
+            let dom = blue_blood.dom.html_parser.parse_html(raw_bytes.view_of(), final_url)
+            let doc = blue_blood.reader.speedreader.extract_document(dom, reader_mode)
+            let title = if !dom.title.is_empty() { dom.title } else { title_hint ?? "(no <title>)" }
             std.sys.Stdio.write_out("fetch: ok | status=$status | encoding=$encoding_used | bytes=${raw_bytes.len()} | ct=$content_type | title=$title | url=$final_url\n")?
+            std.sys.Stdio.write_out("dom: nodes=${dom.node_count()} | links=${dom.link_count()} | blocks=${doc.blocks.len()} | words=${doc.word_count} | read_min=${doc.reading_minutes} | stripped=${doc.stripped_boilerplate} | dom_bytes=${dom.estimated_bytes()}\n")?
             0
         }
         .Failure { url, reason, .. } => {
@@ -131,10 +134,11 @@ pub fn main() -> u8 {
                     std.sys.IoError { .. } => 1
                 }
             }
-            if first == "--fetch" && args.len() > 1 {
+            if (first == "--fetch" || first == "--render") && args.len() > 1 {
                 let target = args[1].clone()
+                let is_reader = first == "--render"
                 return try {
-                    run_cli_fetch(target)?
+                    run_cli_fetch(target, is_reader)?
                 } catch {
                     std.sys.IoError { .. } => 1
                 }
