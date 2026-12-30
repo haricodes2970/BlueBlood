@@ -18,6 +18,16 @@ Lock {
       path: "pkg/brotli"
     }
     LockedDep {
+      name: "bsqlite"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.27"
+      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      hash: "blake3:2efa0aa280537bdc16c08d437444bd610e8262826a9e2dcc91fa6765959d2169"
+      path: "pkg/bsqlite"
+      caps: [.Clock, .Fs, .Random, .Stdio]
+    }
+    LockedDep {
       name: "cache"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -33,6 +43,15 @@ Lock {
       commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
       hash: "blake3:d1ed38cae69bceefd571c1647327a6146c5f1c13ccf3ae5ead16b9911e5b60ff"
       path: "pkg/color"
+    }
+    LockedDep {
+      name: "crypto"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.27"
+      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      hash: "blake3:af00622aba5fb0bfcf51ee42ca4ca2c5e69a596cde2d53a7b727f53084a3a581"
+      path: "pkg/crypto"
     }
     LockedDep {
       name: "gpu"

@@ -1,6 +1,6 @@
 Package {
     name: "blue_blood"
-    version: "0.5.0"
+    version: "0.6.0"
     entry: "blue_blood.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
@@ -17,6 +17,8 @@ Package {
         Dep { name: "cache", source: .Blood }
         Dep { name: "trie", source: .Blood }
         Dep { name: "sketch", source: .Blood }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+        Dep { name: "crypto", source: .Blood }
     ]
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
