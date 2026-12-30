@@ -7,6 +7,7 @@ pub struct BrowserState {
     pub split_view: blue_blood.split_view.SplitViewState
     pub side_panel: blue_blood.side_panel.SidePanelState
     pub commander: blue_blood.commander.CommanderState
+    pub devtools: blue_blood.devtools.inspector.DevToolsState
     pub https_upgrader: blue_blood.shields.https_upgrade.HttpsUpgrader
     pub blocker: blue_blood.shields.blocker.ShieldsBlocker
     pub http_cache: blue_blood.net.cache.HttpResponseCache
@@ -46,6 +47,7 @@ pub fn BrowserState.new() -> BrowserState {
         split_view: blue_blood.split_view.SplitViewState.new()
         side_panel: blue_blood.side_panel.SidePanelState.new()
         commander: blue_blood.commander.CommanderState.new()
+        devtools: blue_blood.devtools.inspector.DevToolsState.new()
         https_upgrader: blue_blood.shields.https_upgrade.HttpsUpgrader.new()
         blocker: blue_blood.shields.blocker.ShieldsBlocker.with_defaults()
         http_cache: blue_blood.net.cache.HttpResponseCache.new()
@@ -425,6 +427,13 @@ priv fn apply_fetch_success(
         s.tabs.tabs[i].page_buffer = "[HTTP $status | ${kind.label()} | Encoding: $encoding_used | $raw_len B]\n$preview_text"
         let persisted_title = s.tabs.tabs[i].title.clone()
         persist_visit_if_enabled(mut s, container, final_url, persisted_title)
+        s.devtools.record_network(blue_blood.devtools.inspector.NetworkLogEntry {
+            url: final_url.clone()
+            status
+            bytes: raw_len
+            encoding: encoding_used.clone()
+            blocked_by_shields: false
+        })
     }
     sync_omnibox_from_active(mut s)
     s.status_note = "HTTP $status ($raw_len B, $encoding_used): $final_url"
@@ -676,6 +685,13 @@ pub fn on_with_net(
                     s.tabs.tabs[idx].shields_blocked += 1
                     s.tabs.tabs[idx].page_buffer = "BLOCKED PRE-SOCKET BY BLUE BLOOD SHIELDS (0 DNS/TLS sockets opened): ${resolved.url}"
                 }
+                s.devtools.record_network(blue_blood.devtools.inspector.NetworkLogEntry {
+                    url: resolved.url.clone()
+                    status: 0
+                    bytes: 0
+                    encoding: "blocked"
+                    blocked_by_shields: true
+                })
                 s.status_note = "Shields blocked tracker target: ${resolved.display_title}"
             } else {
                 let dest = resolved.url.clone()
@@ -694,6 +710,13 @@ pub fn on_with_net(
                     s.tabs.tabs[idx].shields_blocked += 1
                     s.tabs.tabs[idx].page_buffer = "BLOCKED PRE-SOCKET BY BLUE BLOOD SHIELDS (0 DNS/TLS sockets opened): ${resolved.url}"
                 }
+                s.devtools.record_network(blue_blood.devtools.inspector.NetworkLogEntry {
+                    url: resolved.url.clone()
+                    status: 0
+                    bytes: 0
+                    encoding: "blocked"
+                    blocked_by_shields: true
+                })
                 s.status_note = "Shields blocked tracker target: ${resolved.display_title}"
             } else {
                 let dest = resolved.url.clone()
@@ -986,6 +1009,18 @@ pub fn on_with_net(
                 }
             }
         }
+        .ToggleDevTools => {
+            let on_now = s.devtools.toggle()
+            s.status_note = if on_now { "DevTools Inspector ON (Ctrl+Shift+I)" } else { "DevTools Inspector OFF" }
+        }
+        .SelectDevToolsTab { tab } => {
+            s.devtools.open_tab(tab)
+            s.status_note = "DevTools: ${tab.label()}"
+        }
+        .OpenViewSource => {
+            s.devtools.open_tab(.Source)
+            s.status_note = "View Source (Ctrl+U)"
+        }
         .FindQueryEdited { text } => {
             s.find.query = move text
             if s.tabs.active_index < s.tabs.tabs.len() {
@@ -1035,6 +1070,8 @@ priv fn bind_global_shortcuts(mut v: ui.View<blue_blood.msg.Msg>) {
     v.key(.Char { ch: 'k' }, ui.Mods { ctrl: true }, .ToggleCommander)
     v.key(.Char { ch: 's' }, ui.Mods { ctrl: true, shift: true }, .ToggleSplitView)
     v.key(.Char { ch: 'p' }, ui.Mods { ctrl: true, shift: true }, .ToggleSidePanel)
+    v.key(.Char { ch: 'i' }, ui.Mods { ctrl: true, shift: true }, .ToggleDevTools)
+    v.key(.Char { ch: 'u' }, ui.Mods { ctrl: true }, .OpenViewSource)
     v.key(.Char { ch: '=' }, ui.Mods { ctrl: true }, .ZoomIn)
     v.key(.Char { ch: '+' }, ui.Mods { ctrl: true }, .ZoomIn)
     v.key(.Char { ch: '-' }, ui.Mods { ctrl: true }, .ZoomOut)
@@ -1493,6 +1530,101 @@ priv fn draw_find_bar(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
     }
 }
 
+priv fn draw_devtools_drawer(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
+    if !s.devtools.open {
+        return
+    }
+    let theme = s.theme()
+    let drawer_st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 8.0)
+        bg: .Some(if s.dark_mode { ui.Color.srgb(15, 19, 28, 1.0) } else { ui.Color.srgb(236, 240, 248, 1.0) })
+        border_w: 1.0
+        border: .Some(if s.dark_mode { ui.Color.srgb(44, 56, 80, 1.0) } else { ui.Color.srgb(190, 200, 218, 1.0) })
+    })
+    v.col("devtools_drawer", ui.Box { style: drawer_st, w: .Fill, h: .Fixed { pt: 220.0 }, gap: 6.0 }) { mut v =>
+        v.row("dt_bar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            ui.kit.button(
+                mut v,
+                "dt_el",
+                "Elements",
+                ui.kit.ButtonStyle { kind: if s.devtools.active_tab is .Elements { .Primary } else { .Ghost }, size: .Sm },
+                theme,
+                .SelectDevToolsTab { tab: .Elements },
+            )
+            ui.kit.button(
+                mut v,
+                "dt_net",
+                "Network (${s.devtools.network_log.len()})",
+                ui.kit.ButtonStyle { kind: if s.devtools.active_tab is .Network { .Primary } else { .Ghost }, size: .Sm },
+                theme,
+                .SelectDevToolsTab { tab: .Network },
+            )
+            ui.kit.button(
+                mut v,
+                "dt_src",
+                "Source (Ctrl+U)",
+                ui.kit.ButtonStyle { kind: if s.devtools.active_tab is .Source { .Primary } else { .Ghost }, size: .Sm },
+                theme,
+                .SelectDevToolsTab { tab: .Source },
+            )
+            ui.kit.button(
+                mut v,
+                "dt_close",
+                "Close",
+                ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+                theme,
+                .ToggleDevTools,
+            )
+        }
+        v.scroll("dt_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+            let idx = s.tabs.active_index
+            match s.devtools.active_tab {
+                .Elements => {
+                    if idx < s.tabs.tabs.len() {
+                        let rows = blue_blood.devtools.inspector.summarize_dom_elements(
+                            s.tabs.tabs[idx].dom,
+                            s.tabs.tabs[idx].styles,
+                            24,
+                        )
+                        v.label("DOM: ${s.tabs.tabs[idx].dom.node_count()} nodes | CSS Rules: ${s.tabs.tabs[idx].styles.rule_count} | Layout Boxes: ${s.tabs.tabs[idx].layout.boxes.len()} | Cosmetic Ads Hidden: ${s.tabs.tabs[idx].styles.cosmetic_hidden_count}")
+                        for i in 0..rows.len() {
+                            v.label(rows[i])
+                        }
+                    }
+                }
+                .Network => {
+                    if s.devtools.network_log.is_empty() {
+                        v.label("No network or Shields events logged yet.")
+                    } else {
+                        for i in 0..s.devtools.network_log.len() {
+                            let e = s.devtools.network_log[i]
+                            let tag = if e.blocked_by_shields { "BLOCKED_BY_SHIELDS" } else { "HTTP ${e.status}" }
+                            v.label("[$tag | ${e.bytes} B | ${e.encoding}] ${e.url}")
+                        }
+                    }
+                }
+                .Source => {
+                    if idx < s.tabs.tabs.len() {
+                        let src = if s.tabs.tabs[idx].raw_html.is_empty() {
+                            s.tabs.tabs[idx].page_buffer
+                        } else {
+                            s.tabs.tabs[idx].raw_html
+                        }
+                        let hl = blue_blood.devtools.inspector.highlight_source_lines(src, 48)
+                        for i in 0..hl.len() {
+                            let st = v.style(ui.Style {
+                                font: ui.Font.sized(12.0, 4u8)
+                                color: .Some(blue_blood.devtools.inspector.tone_color(hl[i].primary_tone, s.dark_mode))
+                            })
+                            v.text("dt_src_$i", "${hl[i].line_no}: ${hl[i].text}", st)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 priv fn draw_status_footer(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
     let counts = s.tabs.counts()
     let foot_style = v.style(ui.Style {
@@ -1573,6 +1705,7 @@ pub fn draw(s: BrowserState, mut v: ui.View<blue_blood.msg.Msg>) {
             draw_side_panel(s, mut v)
         }
 
+        draw_devtools_drawer(s, mut v)
         draw_status_footer(s, mut v)
     }
 }

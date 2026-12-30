@@ -77,6 +77,9 @@ pub enum Msg {
     CloseCommander
     CommanderQueryEdited { text: str }
     ExecuteCommander { index: u64 }
+    ToggleDevTools
+    SelectDevToolsTab { tab: blue_blood.devtools.inspector.DevToolsTab }
+    OpenViewSource
     FindQueryEdited { text: str }
     FindNext
     FindPrev

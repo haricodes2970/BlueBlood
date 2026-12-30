@@ -94,6 +94,8 @@ pub fn rank_commands(
     try_push_scored(mut matcher, needle, "Action", "Toggle Split View", "Ctrl+Shift+S", .RunMsg { msg: .ToggleSplitView }, mut items)
     try_push_scored(mut matcher, needle, "Action", "Swap Split View Panes", "Switch left/right tab", .RunMsg { msg: .SwapSplitPanes }, mut items)
     try_push_scored(mut matcher, needle, "Action", "Toggle Side Panel", "Ctrl+Shift+P", .RunMsg { msg: .ToggleSidePanel }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "Toggle DevTools Inspector", "Ctrl+Shift+I", .RunMsg { msg: .ToggleDevTools }, mut items)
+    try_push_scored(mut matcher, needle, "Action", "View Page Source", "Ctrl+U syntax highlighted", .RunMsg { msg: .OpenViewSource }, mut items)
     try_push_scored(mut matcher, needle, "Action", "Toggle Speedreader Mode", "Clean article view", .RunMsg { msg: .ToggleReaderMode }, mut items)
     try_push_scored(mut matcher, needle, "Action", "Sleep All Background Tabs", "Reclaim tab RAM to <1 KB", .RunMsg { msg: .DiscardAllBackground }, mut items)
     try_push_scored(mut matcher, needle, "Action", "Toggle Dark / Light Theme", "Switch browser theme", .RunMsg { msg: .ToggleTheme }, mut items)

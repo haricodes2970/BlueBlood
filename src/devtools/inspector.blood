@@ -1,0 +1,173 @@
+namespace blue_blood.devtools.inspector
+
+const MAX_NET_LOG: u64 = 64
+
+/// Active tab inside the collapsible DevTools drawer (`Ctrl+Shift+I` / `Ctrl+U`).
+@derive(Copy, Eq, Show)
+pub enum DevToolsTab {
+    Elements
+    Network
+    Source
+}
+
+pub fn DevToolsTab.label(t: DevToolsTab) -> str {
+    match t {
+        .Elements => "Elements"
+        .Network => "Network"
+        .Source => "Source (Ctrl+U)"
+    }
+}
+
+/// Bounded network / Shields event entry recorded for the DevTools waterfall.
+@derive(Eq, Show)
+pub struct NetworkLogEntry {
+    pub url: str
+    pub status: u16
+    pub bytes: u64
+    pub encoding: str
+    pub blocked_by_shields: bool
+}
+
+/// Syntax-highlighted source line produced by `pkg/syntax`.
+@derive(Eq)
+pub struct HighlightedLine {
+    pub line_no: u64
+    pub text: str
+    pub token_count: u64
+    pub primary_tone: syntax.Tone
+}
+
+/// Collapsible DevTools drawer state owned by `BrowserState`.
+pub struct DevToolsState {
+    pub open: bool
+    pub active_tab: DevToolsTab
+    pub network_log: Vec<NetworkLogEntry>
+}
+
+pub fn DevToolsState.new() -> DevToolsState {
+    DevToolsState {
+        open: false
+        active_tab: .Elements
+        network_log: []
+    }
+}
+
+pub fn DevToolsState.toggle(mut dt: DevToolsState) -> bool {
+    dt.open = !dt.open
+    dt.open
+}
+
+pub fn DevToolsState.open_tab(mut dt: DevToolsState, tab: DevToolsTab) {
+    dt.open = true
+    dt.active_tab = tab
+}
+
+/// Append a network or Shields-blocked event while keeping total history bounded to `MAX_NET_LOG`.
+pub fn DevToolsState.record_network(mut dt: DevToolsState, move entry: NetworkLogEntry) {
+    if dt.network_log.len() >= MAX_NET_LOG {
+        let trimmed: Vec<NetworkLogEntry> = Vec.with_capacity<NetworkLogEntry>(MAX_NET_LOG)
+        for i in 1..dt.network_log.len() {
+            trimmed.push(dt.network_log[i].clone())
+        }
+        dt.network_log = move trimmed
+    }
+    dt.network_log.push(move entry)
+}
+
+/// Highlight up to `max_lines` of HTML source using `pkg/syntax` (`syntax.start("html")`).
+pub fn highlight_source_lines(raw_source: str, max_lines: u64) -> Vec<HighlightedLine> {
+    let lim = if max_lines == 0 { 40 } else if max_lines > 120 { 120 } else { max_lines }
+    let lexer = syntax.start("html")
+    let out: Vec<HighlightedLine> = Vec.with_capacity<HighlightedLine>(lim)
+    let spans: Vec<syntax.Span> = Vec.with_capacity<syntax.Span>(32)
+    let lines = raw_source.split("\n")
+    let line_no: u64 = 1
+
+    for raw_line in lines {
+        if out.len() >= lim {
+            break
+        }
+        let clipped = if raw_line.len() > 140 {
+            raw_line[0..140].clone()
+        } else {
+            raw_line.clone()
+        }
+        spans.clear()
+        syntax.lex_line(mut lexer, clipped, mut spans)
+        let tone: syntax.Tone = .Plain
+        for sp in spans {
+            if !(sp.tone is .Plain | .Space) {
+                tone = sp.tone
+                break
+            }
+        }
+        out.push(HighlightedLine {
+            line_no
+            text: clipped
+            token_count: spans.len()
+            primary_tone: tone
+        })
+        line_no += 1
+    }
+    out
+}
+
+/// Map `syntax.Tone` to a readable syntax-highlighting color for dark/light themes.
+pub fn tone_color(tone: syntax.Tone, dark: bool) -> ui.Color {
+    if dark {
+        match tone {
+            .Keyword | .Type => ui.Color.srgb(125, 211, 252, 1.0)
+            .StringLit => ui.Color.srgb(134, 239, 172, 1.0)
+            .Comment => ui.Color.srgb(148, 163, 184, 1.0)
+            .Property | .Function => ui.Color.srgb(253, 186, 116, 1.0)
+            .Number | .Constant => ui.Color.srgb(249, 168, 212, 1.0)
+            _ => ui.Color.srgb(226, 232, 240, 1.0)
+        }
+    } else {
+        match tone {
+            .Keyword | .Type => ui.Color.srgb(3, 105, 161, 1.0)
+            .StringLit => ui.Color.srgb(21, 128, 61, 1.0)
+            .Comment => ui.Color.srgb(100, 116, 139, 1.0)
+            .Property | .Function => ui.Color.srgb(180, 83, 9, 1.0)
+            .Number | .Constant => ui.Color.srgb(190, 24, 93, 1.0)
+            _ => ui.Color.srgb(30, 41, 59, 1.0)
+        }
+    }
+}
+
+/// Format compact DOM + ComputedStyle rows for the DevTools Elements tab.
+pub fn summarize_dom_elements(
+    dom: blue_blood.dom.tree.DomTree,
+    styles: blue_blood.css.cascade.StyleTree,
+    max_items: u64,
+) -> Vec<str> {
+    let lim = if max_items == 0 { 24 } else { max_items }
+    let out: Vec<str> = Vec.with_capacity<str>(lim)
+    for i in 0..dom.nodes.len() {
+        if out.len() >= lim {
+            break
+        }
+        let n = dom.nodes[i]
+        if n.kind is .Element { tag } {
+            let id_part = if n.id_attr.is_empty() { "" } else { " #${n.id_attr}" }
+            let cls_part = if n.class_attr.is_empty() { "" } else { " .${n.class_attr}" }
+            let disp = if i < styles.styles.len() {
+                match styles.styles[i].display {
+                    .Block => "block"
+                    .Inline => "inline"
+                    .Flex => "flex"
+                    .None => "none"
+                }
+            } else {
+                "auto"
+            }
+            let fpx = if i < styles.styles.len() {
+                styles.styles[i].font_size_px.to_u64()
+            } else {
+                14
+            }
+            out.push("[$i] <$tag$id_part$cls_part>  display:$disp  font:${fpx}px")
+        }
+    }
+    out
+}

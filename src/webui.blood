@@ -439,6 +439,12 @@ priv fn draw_shortcuts_page(theme: ui.tokens.Theme, mut v: ui.View<blue_blood.ms
                 ui.kit.kbd(mut v, "k_cmd", "Ctrl+Space", theme)
                 v.label("Commander Palette")
             }
+            v.row("kr_7", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                ui.kit.kbd(mut v, "k_dt", "Ctrl+Shift+I", theme)
+                v.label("Toggle DevTools Inspector")
+                ui.kit.kbd(mut v, "k_vs", "Ctrl+U", theme)
+                v.label("View Source (Syntax Highlighted)")
+            }
         }
     }
 }
