@@ -1,0 +1,89 @@
+namespace blue_blood.storage.db_tests
+
+test "SQLite WAL migrations are idempotent and Private tabs never write history" {
+    provide { std.sys.MemFs() } {
+        let db = try blue_blood.storage.db.open_and_migrate("/mem/profile.db")
+        assert db is .Ok(_)
+        let .Ok(conn) = move db else {
+            assert false
+            return
+        }
+        let ver = try blue_blood.storage.db.read_schema_version(mut conn)
+        assert ver == .Ok(1)
+
+        // Record visits in Personal vs Private container.
+        let r1 = try blue_blood.storage.history.record_visit(mut conn, .Personal, "https://blood-lang.org", "Blood Language", 1000)
+        let r2 = try blue_blood.storage.history.record_visit(mut conn, .Personal, "https://blood-lang.org", "Blood Language", 2000)
+        let r3 = try blue_blood.storage.history.record_visit(mut conn, .Work, "https://github.com/haricodes2970/BlueBlood", "BlueBlood Repo", 1500)
+        let r_priv = try blue_blood.storage.history.record_visit(mut conn, .Private, "https://secret.onion/hidden", "Secret", 3000)
+        assert r1 == .Ok(true)
+        assert r2 == .Ok(true)
+        assert r3 == .Ok(true)
+        assert r_priv == .Ok(false)
+
+        let all = try blue_blood.storage.history.search_history(mut conn, "", 10)
+        assert all is .Ok(_)
+        if all is .Ok(rows) {
+            assert rows.len() == 2
+            // blood-lang.org has 2 visits -> ranked #1 for omnibox autocomplete!
+            assert rows[0].url == "https://blood-lang.org"
+            assert rows[0].visit_count == 2
+        }
+
+        let filtered = try blue_blood.storage.history.search_history(mut conn, "BlueBlood", 10)
+        if filtered is .Ok(rows) {
+            assert rows.len() == 1
+            assert rows[0].title == "BlueBlood Repo"
+        }
+
+        // Time-range wipe removes only newer visits (cutoff=1800 removes blood-lang.org @2000, keeps BlueBlood @1500).
+        let wiped = try blue_blood.storage.history.wipe_history_since(mut conn, 1800)
+        assert wiped == .Ok(1)
+        let after_wipe = try blue_blood.storage.history.search_history(mut conn, "", 10)
+        if after_wipe is .Ok(rows) {
+            assert rows.len() == 1
+            assert rows[0].url == "https://github.com/haricodes2970/BlueBlood"
+        }
+
+        conn.close()
+    }
+}
+
+test "Bookmarks CRUD and JSON export persist cleanly across SQLite reopen" {
+    provide { std.sys.MemFs() } {
+        let .Ok(conn1) = (try blue_blood.storage.db.open_and_migrate("/mem/bm.db")) else {
+            assert false
+            return
+        }
+        let _ = try blue_blood.storage.bookmarks.upsert_bookmark(mut conn1, "Blood Docs", "https://blood-lang.org", "Dev", 100)
+        let _ = try blue_blood.storage.bookmarks.upsert_bookmark(mut conn1, "BlueBlood", "https://github.com/haricodes2970/BlueBlood", "Bar", 200)
+        conn1.close()
+
+        let .Ok(conn2) = (try blue_blood.storage.db.open_and_migrate("/mem/bm.db")) else {
+            assert false
+            return
+        }
+        let loaded = try blue_blood.storage.bookmarks.load_bookmarks(mut conn2)
+        assert loaded is .Ok(_)
+        if loaded is .Ok(bms) {
+            assert bms.len() == 2
+            assert bms[0].title == "Blood Docs"
+            assert bms[0].folder == "Dev"
+        }
+
+        let deleted = try blue_blood.storage.bookmarks.delete_bookmark(mut conn2, "https://blood-lang.org")
+        assert deleted == .Ok(1)
+        let remaining = try blue_blood.storage.bookmarks.load_bookmarks(mut conn2)
+        if remaining is .Ok(bms) {
+            assert bms.len() == 1
+        }
+        conn2.close()
+
+        let sample = [
+            blue_blood.msg.BookmarkItem { title: "Blood Lang", url: "https://blood-lang.org" }
+        ]
+        let json = blue_blood.storage.bookmarks.export_bookmarks_json(sample)
+        assert json.contains("\"title\": \"Blood Lang\"")
+        assert json.contains("https://blood-lang.org")
+    }
+}

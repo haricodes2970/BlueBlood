@@ -1,0 +1,104 @@
+namespace blue_blood.storage.history
+
+/// Persisted browsing history row ranked by frequency and recency.
+@derive(Eq, Show)
+pub struct HistoryRecord {
+    pub url: str
+    pub title: str
+    pub visit_count: i64
+    pub last_visited_ms: i64
+}
+
+/// Record a page visit in SQLite. Private (`MemFs`) containers and `blood://` internal URLs are never persisted.
+pub fn record_visit(
+    mut db: bsqlite.Database,
+    container: blue_blood.tabs.ContainerKind,
+    url: str,
+    title: str,
+    now_ms: i64,
+) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !blue_blood.containers.allows_disk_persistence(container) {
+        return false
+    }
+    if url.is_empty() || url.starts_with("blood://") {
+        return false
+    }
+    let clean_title = if title.is_empty() { url.clone() } else { title.clone() }
+    let existing = db.query_params(
+        "SELECT visit_count FROM history_visits WHERE url = ?",
+        [blue_blood.storage.db.val_text(url)],
+    )?
+    if existing.rows.is_empty() {
+        let _ = db.exec_params(
+            "INSERT INTO history_visits (url, title, visit_count, last_visited_ms) VALUES (?, ?, 1, ?)",
+            [
+                blue_blood.storage.db.val_text(url),
+                blue_blood.storage.db.val_text(clean_title),
+                blue_blood.storage.db.val_int(now_ms),
+            ],
+        )?
+    } else {
+        let prev = blue_blood.storage.db.col_i64(existing.rows[0], 0)
+        let _ = db.exec_params(
+            "UPDATE history_visits SET title = ?, visit_count = ?, last_visited_ms = ? WHERE url = ?",
+            [
+                blue_blood.storage.db.val_text(clean_title),
+                blue_blood.storage.db.val_int(prev + 1),
+                blue_blood.storage.db.val_int(now_ms),
+                blue_blood.storage.db.val_text(url),
+            ],
+        )?
+    }
+    true
+}
+
+/// Search browsing history (empty query returns most frequent/recent visits) for Omnibox & `blood://history`.
+pub fn search_history(
+    mut db: bsqlite.Database,
+    query: str,
+    limit: i64,
+) -> Vec<HistoryRecord> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let lim = if limit <= 0 { 50 } else if limit > 200 { 200 } else { limit }
+    let q_trim = query.trim()
+    let rs = if q_trim.is_empty() {
+        db.query_params(
+            "SELECT url, title, visit_count, last_visited_ms FROM history_visits ORDER BY visit_count DESC, last_visited_ms DESC LIMIT ?",
+            [blue_blood.storage.db.val_int(lim)],
+        )?
+    } else {
+        let pattern = "%$q_trim%"
+        db.query_params(
+            "SELECT url, title, visit_count, last_visited_ms FROM history_visits WHERE url LIKE ? OR title LIKE ? ORDER BY visit_count DESC, last_visited_ms DESC LIMIT ?",
+            [
+                blue_blood.storage.db.val_text(pattern),
+                blue_blood.storage.db.val_text(pattern),
+                blue_blood.storage.db.val_int(lim),
+            ],
+        )?
+    }
+    let out: Vec<HistoryRecord> = Vec.with_capacity<HistoryRecord>(rs.rows.len())
+    for row in rs.rows {
+        out.push(HistoryRecord {
+            url: blue_blood.storage.db.col_str(row, 0)
+            title: blue_blood.storage.db.col_str(row, 1)
+            visit_count: blue_blood.storage.db.col_i64(row, 2)
+            last_visited_ms: blue_blood.storage.db.col_i64(row, 3)
+        })
+    }
+    out
+}
+
+/// Delete history visits newer than `cutoff_ms` (`cutoff_ms <= 0` wipes the entire history table).
+pub fn wipe_history_since(
+    mut db: bsqlite.Database,
+    cutoff_ms: i64,
+) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    if cutoff_ms <= 0 {
+        db.exec_params("DELETE FROM history_visits", [])?
+    } else {
+        db.exec_params(
+            "DELETE FROM history_visits WHERE last_visited_ms >= ?",
+            [blue_blood.storage.db.val_int(cutoff_ms)],
+        )?
+    }
+}

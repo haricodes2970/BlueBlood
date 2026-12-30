@@ -285,18 +285,43 @@ priv fn draw_shields_page(
 priv fn draw_history_page(
     active_tab: blue_blood.tabs.Tab,
     closed_count: u64,
+    persistent_history: [blue_blood.storage.history.HistoryRecord],
     theme: ui.tokens.Theme,
     mut v: ui.View<blue_blood.msg.Msg>,
 ) {
     ui.kit.card_titled(
         mut v,
         "hist_card",
-        "blood://history - Active Tab Navigation Stack",
-        "Entries in stack: ${active_tab.nav_stack.len()} | Current cursor: ${active_tab.nav_index} | Recently closed tabs: $closed_count",
+        "blood://history - Browsing History (SQLite WAL)",
+        "Persisted sites: ${persistent_history.len()} | Tab stack: ${active_tab.nav_stack.len()} | Closed tabs: $closed_count",
         .Elevated,
         theme,
     ) { mut v =>
         v.col("hist_items", ui.Box { gap: 6.0 }) { mut v =>
+            v.row("hist_actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                ui.kit.button(
+                    mut v,
+                    "hist_wipe_btn",
+                    "Wipe All History",
+                    ui.kit.ButtonStyle { kind: .Danger, size: .Sm },
+                    theme,
+                    .WipeAllHistory,
+                )
+            }
+            for i in 0..persistent_history.len() {
+                let target = persistent_history[i].url.clone()
+                v.row("phist_row_$i", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.label("[${persistent_history[i].visit_count}x] ${persistent_history[i].title} (${persistent_history[i].url})")
+                    ui.kit.button(
+                        mut v,
+                        "phist_go_$i",
+                        "Open",
+                        ui.kit.ButtonStyle { kind: .Ghost, size: .Sm },
+                        theme,
+                        .QuickNavigate { raw: target },
+                    )
+                }
+            }
             for i in 0..active_tab.nav_stack.len() {
                 let marker = if i == active_tab.nav_index { "-> [CURRENT]" } else { "   " }
                 let entry_url = active_tab.nav_stack[i].url.clone()
@@ -324,12 +349,20 @@ priv fn draw_bookmarks_page(
     ui.kit.card_titled(
         mut v,
         "bm_card",
-        "blood://bookmarks - Saved Bookmarks",
+        "blood://bookmarks - Saved Bookmarks (SQLite)",
         "Total saved bookmarks: ${bookmarks.len()} (Press Ctrl+D or click Star on any page to toggle)",
         .Elevated,
         theme,
     ) { mut v =>
         v.col("bm_rows", ui.Box { gap: 8.0 }) { mut v =>
+            ui.kit.button(
+                mut v,
+                "bm_export_json",
+                "Export Bookmarks JSON",
+                ui.kit.ButtonStyle { kind: .Secondary, size: .Sm },
+                theme,
+                .ExportBookmarksJson,
+            )
             for i in 0..bookmarks.len() {
                 let target = bookmarks[i].url.clone()
                 v.row("bm_page_row_$i", ui.Box { gap: 10.0, align: .Center }) { mut v =>
@@ -762,6 +795,7 @@ pub fn draw_viewport(
     media_cache: blue_blood.paint.media_cache.MediaCache,
     find_state: blue_blood.find.FindState,
     bookmarks: [blue_blood.msg.BookmarkItem],
+    persistent_history: [blue_blood.storage.history.HistoryRecord],
     engine: blue_blood.url_util.SearchEngine,
     theme: ui.tokens.Theme,
     mut v: ui.View<blue_blood.msg.Msg>,
@@ -776,7 +810,7 @@ pub fn draw_viewport(
                 .NewTab => draw_newtab(tabs, engine, theme, mut v)
                 .Memory => draw_memory_page(tabs, discarder, http_cache, media_cache, blocker, theme, mut v)
                 .Shields => draw_shields_page(tabs.tabs[idx], https_up, blocker, theme, mut v)
-                .History => draw_history_page(tabs.tabs[idx], tabs.closed_tabs.len(), theme, mut v)
+                .History => draw_history_page(tabs.tabs[idx], tabs.closed_tabs.len(), persistent_history, theme, mut v)
                 .Bookmarks => draw_bookmarks_page(bookmarks, theme, mut v)
                 .Shortcuts => draw_shortcuts_page(theme, mut v)
                 .Downloads | .About | .Unknown => draw_about_or_downloads(route, theme, mut v)

@@ -1,0 +1,100 @@
+namespace blue_blood.storage.bookmarks
+
+/// Persisted bookmark entry with folder organization.
+@derive(Eq, Show)
+pub struct StoredBookmark {
+    pub title: str
+    pub url: str
+    pub folder: str
+}
+
+/// Insert or update a bookmark in SQLite.
+pub fn upsert_bookmark(
+    mut db: bsqlite.Database,
+    title: str,
+    url: str,
+    folder: str,
+    created_ms: i64,
+) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if url.is_empty() {
+        return
+    }
+    let clean_folder = if folder.is_empty() { "Bar" } else { folder }
+    let clean_title = if title.is_empty() { url } else { title }
+    let _ = db.exec_params(
+        "INSERT OR REPLACE INTO bookmarks (url, title, folder, created_ms) VALUES (?, ?, ?, ?)",
+        [
+            blue_blood.storage.db.val_text(url),
+            blue_blood.storage.db.val_text(clean_title),
+            blue_blood.storage.db.val_text(clean_folder),
+            blue_blood.storage.db.val_int(created_ms),
+        ],
+    )?
+}
+
+/// Delete a bookmark by URL from SQLite.
+pub fn delete_bookmark(
+    mut db: bsqlite.Database,
+    url: str,
+) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.exec_params(
+        "DELETE FROM bookmarks WHERE url = ?",
+        [blue_blood.storage.db.val_text(url)],
+    )?
+}
+
+/// Load all persisted bookmarks ordered by creation time.
+pub fn load_bookmarks(
+    mut db: bsqlite.Database,
+) -> Vec<StoredBookmark> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query("SELECT title, url, folder FROM bookmarks ORDER BY created_ms ASC, title ASC")?
+    let out: Vec<StoredBookmark> = Vec.with_capacity<StoredBookmark>(rs.rows.len())
+    for row in rs.rows {
+        out.push(StoredBookmark {
+            title: blue_blood.storage.db.col_str(row, 0)
+            url: blue_blood.storage.db.col_str(row, 1)
+            folder: blue_blood.storage.db.col_str(row, 2)
+        })
+    }
+    out
+}
+
+priv fn escape_json_str(s: str) -> str {
+    let bytes: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(bytes.len() + 8)
+    for b in bytes {
+        if b == '"' {
+            out.push_str("\\\"")
+        } else if b == '\\' {
+            out.push_str("\\\\")
+        } else if b == '\n' {
+            out.push_str("\\n")
+        } else if b == '\r' {
+            out.push_str("\\r")
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Export bookmarks as clean portable JSON array.
+pub fn export_bookmarks_json(items: [blue_blood.msg.BookmarkItem]) -> str {
+    let out = std.bytes.Bytes.with_capacity(items.len() * 80 + 16)
+    out.push_str("[\n")
+    for i in 0..items.len() {
+        let t = escape_json_str(items[i].title)
+        let u = escape_json_str(items[i].url)
+        out.push_str("  {\"title\": \"")
+        out.push_str(t)
+        out.push_str("\", \"url\": \"")
+        out.push_str(u)
+        out.push_str("\"}")
+        if i + 1 < items.len() {
+            out.push_byte(',')
+        }
+        out.push_byte('\n')
+    }
+    out.push_str("]\n")
+    out.to_str() ?? "[]\n"
+}
