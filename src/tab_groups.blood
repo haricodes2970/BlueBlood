@@ -1,0 +1,97 @@
+namespace blue_blood.tab_groups
+
+/// Warm-harmonized accent colors for collapsible Tab Groups.
+@derive(Copy, Eq, Show)
+pub enum GroupColor {
+    Sapphire
+    Emerald
+    Amber
+    Violet
+    Coral
+}
+
+pub fn GroupColor.ui_color(c: GroupColor) -> ui.Color {
+    match c {
+        .Sapphire => ui.Color.srgb(59, 130, 246, 1.0)
+        .Emerald => ui.Color.srgb(16, 185, 129, 1.0)
+        .Amber => ui.Color.srgb(245, 158, 11, 1.0)
+        .Violet => ui.Color.srgb(139, 92, 246, 1.0)
+        .Coral => ui.Color.srgb(244, 63, 94, 1.0)
+    }
+}
+
+pub fn GroupColor.next(c: GroupColor) -> GroupColor {
+    match c {
+        .Sapphire => .Emerald
+        .Emerald => .Amber
+        .Amber => .Violet
+        .Violet => .Coral
+        .Coral => .Sapphire
+    }
+}
+
+/// Color-coded collapsible browser Tab Group.
+@derive(Eq, Show)
+pub struct TabGroup {
+    pub id: u64
+    pub title: str
+    pub color: GroupColor
+    pub collapsed: bool
+}
+
+/// Manager owning all active tab groups in one window.
+pub struct TabGroupManager {
+    pub groups: Vec<TabGroup>
+    pub next_id: u64
+}
+
+pub fn TabGroupManager.new() -> TabGroupManager {
+    TabGroupManager {
+        groups: []
+        next_id: 1
+    }
+}
+
+pub fn TabGroupManager.create_group(mut m: TabGroupManager, title: str, color: GroupColor) -> u64 {
+    let id = m.next_id
+    m.next_id += 1
+    let label = if title.trim().is_empty() { "Group $id" } else { title.trim() }
+    m.groups.push(TabGroup {
+        id
+        title: label
+        color
+        collapsed: false
+    })
+    id
+}
+
+pub fn TabGroupManager.find_index(m: TabGroupManager, group_id: u64) -> Option<u64> {
+    for i in 0..m.groups.len() {
+        if m.groups[i].id == group_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn TabGroupManager.toggle_collapse(mut m: TabGroupManager, group_id: u64) -> bool {
+    if m.find_index(group_id) is .Some(i) {
+        m.groups[i].collapsed = !m.groups[i].collapsed
+        return m.groups[i].collapsed
+    }
+    false
+}
+
+pub fn TabGroupManager.cycle_color(mut m: TabGroupManager, group_id: u64) {
+    if m.find_index(group_id) is .Some(i) {
+        m.groups[i].color = m.groups[i].color.next()
+    }
+}
+
+pub fn TabGroupManager.is_collapsed(m: TabGroupManager, group_id: u64) -> bool {
+    if m.find_index(group_id) is .Some(i) {
+        m.groups[i].collapsed
+    } else {
+        false
+    }
+}

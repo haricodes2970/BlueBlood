@@ -43,6 +43,7 @@ pub struct Tab {
     pub kind: blue_blood.url_util.InputKind
     pub status: TabStatus
     pub container: ContainerKind
+    pub group_id: Option<u64> = .None
     pub pinned: bool
     pub muted: bool
     pub loading: bool

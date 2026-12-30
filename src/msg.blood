@@ -21,6 +21,10 @@ pub enum Msg {
     PrevTab
     TogglePinActive
     ToggleMuteActive
+    GroupActiveTab
+    UngroupActiveTab
+    ToggleTabGroupCollapse { group_id: u64 }
+    CycleTabGroupColor { group_id: u64 }
     ToggleStripLayout
     DiscardTab { index: u64 }
     DiscardAllBackground

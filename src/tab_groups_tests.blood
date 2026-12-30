@@ -1,0 +1,19 @@
+namespace blue_blood.tab_groups_tests
+
+test "TabGroupManager creates color-coded groups, toggles collapse, and cycles colors" {
+    let gm = blue_blood.tab_groups.TabGroupManager.new()
+    let g1 = gm.create_group("Research", .Sapphire)
+    let g2 = gm.create_group("", .Emerald)
+    assert g1 == 1 && g2 == 2
+    assert gm.groups[0].title == "Research"
+    assert gm.groups[1].title == "Group 2"
+    assert !gm.is_collapsed(g1)
+
+    assert gm.toggle_collapse(g1)
+    assert gm.is_collapsed(g1)
+    assert !gm.toggle_collapse(g1)
+
+    gm.cycle_color(g1)
+    assert gm.groups[0].color == .Emerald
+    let _ = gm.groups[0].color.ui_color()
+}

@@ -3,6 +3,7 @@ namespace blue_blood.shell
 /// Root state for one Blue Blood browser window.
 pub struct BrowserState {
     pub tabs: blue_blood.tabs.TabManager
+    pub tab_groups: blue_blood.tab_groups.TabGroupManager
     pub discarder: blue_blood.discarder.IdleDiscarder
     pub split_view: blue_blood.split_view.SplitViewState
     pub side_panel: blue_blood.side_panel.SidePanelState
@@ -53,6 +54,7 @@ pub fn BrowserState.new() -> BrowserState {
     let active_url = tabs.active_url()
     BrowserState {
         tabs
+        tab_groups: blue_blood.tab_groups.TabGroupManager.new()
         discarder: blue_blood.discarder.IdleDiscarder.new()
         split_view: blue_blood.split_view.SplitViewState.new()
         side_panel: blue_blood.side_panel.SidePanelState.new()
@@ -918,6 +920,35 @@ pub fn on_with_net(
             s.tabs.toggle_mute_active()
             let muted = s.tabs.tabs[s.tabs.active_index].muted
             s.status_note = if muted { "Muted tab audio" } else { "Unmuted tab audio" }
+        }
+        .GroupActiveTab => {
+            s.tab_ctx_index = .None
+            let idx = s.tabs.active_index
+            if idx < s.tabs.tabs.len() {
+                let gid = if s.tab_groups.groups.is_empty() {
+                    s.tab_groups.create_group("Workspace", .Sapphire)
+                } else {
+                    s.tab_groups.groups[0].id
+                }
+                s.tabs.tabs[idx].group_id = .Some(gid)
+                s.status_note = "Added tab to group #$gid"
+            }
+        }
+        .UngroupActiveTab => {
+            s.tab_ctx_index = .None
+            let idx = s.tabs.active_index
+            if idx < s.tabs.tabs.len() {
+                s.tabs.tabs[idx].group_id = .None
+                s.status_note = "Removed tab from group"
+            }
+        }
+        .ToggleTabGroupCollapse { group_id } => {
+            let collapsed = s.tab_groups.toggle_collapse(group_id)
+            s.status_note = if collapsed { "Collapsed tab group #$group_id" } else { "Expanded tab group #$group_id" }
+        }
+        .CycleTabGroupColor { group_id } => {
+            s.tab_groups.cycle_color(group_id)
+            s.status_note = "Updated tab group #$group_id accent color"
         }
         .ToggleStripLayout => {
             s.tab_ctx_index = .None

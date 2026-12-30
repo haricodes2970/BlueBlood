@@ -54,9 +54,42 @@ pub fn draw_tab_items(s: blue_blood.shell.BrowserState, vertical: bool, mut v: u
     // Top-left clickable BBB sapphire crest returns to blood://newtab.
     blue_blood.theme.logo.draw_bbb_button(mut v, "bbb_strip_logo", 28.0, s.dark_mode, .GoHome)
 
+    // Render collapsible color-coded Tab Group header pills when groups exist.
+    for gi in 0..s.tab_groups.groups.len() {
+        let grp = s.tab_groups.groups[gi]
+        let gcol = grp.color.ui_color()
+        let g_st = v.style(ui.Style {
+            pad: ui.Insets.xy(10.0, 4.0)
+            corners: .Capsule
+            bg: .Some(p.surface_bg)
+            hover_bg: .Some(p.hover_bg)
+            border_w: 1.5
+            border: .Some(gcol)
+            color: .Some(gcol)
+            font: ui.Font.sized(11.5, 2u8)
+        })
+        let mark = if grp.collapsed { "▸ " } else { "▾ " }
+        v.button_box(
+            "tgrp_chip_${grp.id}",
+            "$mark${grp.title}",
+            .Hug,
+            .Fixed { pt: 26.0 },
+            g_st,
+            .ToggleTabGroupCollapse { group_id: grp.id },
+        )
+        v.on_right_click(.CycleTabGroupColor { group_id: grp.id })
+    }
+
     for i in 0..s.tabs.tabs.len() {
         let is_active = i == s.tabs.active_index
         let tab = s.tabs.tabs[i]
+        if !is_active {
+            if tab.group_id is .Some(gid) {
+                if s.tab_groups.is_collapsed(gid) {
+                    continue
+                }
+            }
+        }
         let slept = tab.status is .Discarded
         let cell_style = if is_active { act_st } else if slept { slept_st } else { inact_st }
         let cont_bar_st = v.style(ui.Style {
@@ -580,6 +613,11 @@ pub fn draw_floating_overlays(s: blue_blood.shell.BrowserState, mut v: ui.View<b
                 v.text("tctx_hd", clip_tab_title(tab.title, 22), head_st)
                 v.button_box("tctx_pin", if tab.pinned { "Unpin Tab" } else { "Pin Tab" }, .Fill, .Fixed { pt: 28.0 }, row_st, .TogglePinActive)
                 v.button_box("tctx_mute", if tab.muted { "Unmute Tab" } else { "Mute Tab" }, .Fill, .Fixed { pt: 28.0 }, row_st, .ToggleMuteActive)
+                if tab.group_id is .Some(_) {
+                    v.button_box("tctx_ungrp", "Remove from Group", .Fill, .Fixed { pt: 28.0 }, row_st, .UngroupActiveTab)
+                } else {
+                    v.button_box("tctx_grp", "Add Tab to Group", .Fill, .Fixed { pt: 28.0 }, row_st, .GroupActiveTab)
+                }
                 v.button_box("tctx_dup", "Duplicate Tab", .Fill, .Fixed { pt: 28.0 }, row_st, .DuplicateActiveTab)
                 if t_idx != s.tabs.active_index {
                     v.button_box("tctx_sleep", "Sleep Tab (<1 KB)", .Fill, .Fixed { pt: 28.0 }, row_st, .DiscardTab { index: t_idx })
