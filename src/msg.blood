@@ -103,6 +103,7 @@ pub enum Msg {
     SelectDevToolsTab { tab: blue_blood.devtools.inspector.DevToolsTab }
     OpenViewSource
     ToggleSiteInfoPopover
+    ToggleDownloadsPopover
     OpenTabContextMenu { index: u64 }
     OpenLinkContextMenu { url: str }
     OpenUrlInNewTab { url: str, container: blue_blood.tabs.ContainerKind }

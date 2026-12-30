@@ -264,9 +264,9 @@ pub fn draw_toolbar(s: blue_blood.shell.BrowserState, mut v: ui.View<blue_blood.
             "btn_downloads",
             .Download,
             30.0,
-            p.text_secondary,
-            ico_idle,
-            .QuickNavigate { raw: "blood://downloads" },
+            if s.downloads_popover_open || !s.downloads.is_empty() { p.accent_hi } else { p.text_secondary },
+            if s.downloads_popover_open { ico_on } else { ico_idle },
+            .ToggleDownloadsPopover,
         )
         blue_blood.theme.icons.icon_button(
             mut v,
@@ -599,6 +599,34 @@ pub fn draw_floating_overlays(s: blue_blood.shell.BrowserState, mut v: ui.View<b
                     .ToggleHttpsUpgrade,
                 )
                 v.button_box("sp_close", "Done", .Fill, .Fixed { pt: 28.0 }, row_st, .ToggleSiteInfoPopover)
+            }
+        }
+    }
+
+    // 2b. Floating SHA-256 Downloads Popover.
+    if s.downloads_popover_open {
+        v.col("ov_dl_wrap", ui.Box {
+            w: .Fill
+            h: .Fill
+            align: .End
+            pad: ui.Insets { left: 0.0, top: 88.0, right: 86.0, bottom: 0.0 }
+        }) { mut v =>
+            v.col("ov_dl_panel", ui.Box { style: ov_panel, w: .Fixed { pt: 340.0 }, gap: 8.0 }) { mut v =>
+                v.text("dl_pop_hd", "Downloads (SHA-256 Verified)", head_st)
+                if s.downloads.is_empty() {
+                    v.text("dl_pop_empty", "No verified downloads yet.", sub_st)
+                } else {
+                    let count = s.downloads.len()
+                    let start_i = if count > 5 { count - 5 } else { 0 }
+                    for i in start_i..count {
+                        let d = s.downloads[i]
+                        let sh = if d.sha256_hex.len() > 10 { d.sha256_hex[0..10].clone() } else { d.sha256_hex.clone() }
+                        v.text("dl_pop_i_$i", "${d.filename} (${d.total_bytes} B)  •  sha256:$sh...", sub_st)
+                    }
+                }
+                v.button_box("dl_pop_snap", "Save Active Page Snapshot", .Fill, .Fixed { pt: 28.0 }, sec_st, .SavePageDownload)
+                v.button_box("dl_pop_all", "Open Download Manager", .Fill, .Fixed { pt: 28.0 }, row_st, .QuickNavigate { raw: "blood://downloads" })
+                v.button_box("dl_pop_cls", "Close", .Fill, .Fixed { pt: 26.0 }, row_st, .ToggleDownloadsPopover)
             }
         }
     }

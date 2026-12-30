@@ -1,0 +1,98 @@
+namespace blue_blood.phase11_tests
+
+priv fn dispatch(mut s: blue_blood.shell.BrowserState, move msg: blue_blood.msg.Msg) needs { std.sys.Fs, std.sys.Clock } {
+    provide { blue_blood.net.client.NetBus.Noop, crypto.Unaudited } {
+        let cmds = ui.Cmds.new<blue_blood.msg.Msg>()
+        blue_blood.shell.on_with_net(mut s, move msg, mut cmds)
+    }
+}
+
+test "Phase 11 end-to-end: Settings SQLite persistence, AES-GCM Password Vault UI, Tab Groups, Custom Rules, History Search, and Auto Binary Download" {
+    provide { std.sys.MemFs(), std.sys.Clock.Fixed } {
+        let db_path = "/mem/phase11_profile/profile.db"
+
+        // --- SESSION 1: configure settings, add custom Shields rule, store Vault login, group tabs, auto-download PDF ---
+        let s1 = blue_blood.shell.BrowserState.new()
+        s1.attach_profile_db(db_path)
+
+        dispatch(mut s1, .ToggleTheme)
+        dispatch(mut s1, .CycleSearchEngine)
+        dispatch(mut s1, .HomeUrlInputEdited { text: "https://blood-lang.org" })
+        dispatch(mut s1, .SaveHomeUrl)
+        dispatch(mut s1, .ShieldRuleInputEdited { text: "||phase11-ad.example^" })
+        dispatch(mut s1, .AddCustomShieldRule { rule: "" })
+        assert s1.blocker.should_block_pure("https://sub.phase11-ad.example/script.js", true)
+
+        // Password Vault unlock -> encrypt & save -> reveal -> verify -> lock!
+        dispatch(mut s1, .VaultPassphraseEdited { text: "warm-sapphire-master" })
+        dispatch(mut s1, .VaultUnlock)
+        assert s1.vault_unlocked_key is .Some(_)
+        dispatch(mut s1, .VaultOriginEdited { text: "https://github.com" })
+        dispatch(mut s1, .VaultUserEdited { text: "hari" })
+        dispatch(mut s1, .VaultSecretEdited { text: "top-secret-token-99" })
+        dispatch(mut s1, .VaultSaveEntry)
+        assert s1.vault_entries.len() == 1
+        dispatch(mut s1, .VaultRevealEntry { origin: "https://github.com", username: "hari" })
+        assert s1.vault_revealed.contains("top-secret-token-99")
+        dispatch(mut s1, .VaultLock)
+        assert s1.vault_unlocked_key is .None
+        assert s1.vault_revealed.is_empty()
+
+        // Color-coded collapsible Tab Groups.
+        dispatch(mut s1, .NewTab)
+        dispatch(mut s1, .GroupActiveTab)
+        assert s1.tab_groups.groups.len() == 1
+        let gid = s1.tab_groups.groups[0].id
+        dispatch(mut s1, .ToggleTabGroupCollapse { group_id: gid })
+        assert s1.tab_groups.is_collapsed(gid)
+        dispatch(mut s1, .CycleTabGroupColor { group_id: gid })
+        dispatch(mut s1, .UngroupActiveTab)
+        assert s1.tabs.tabs[s1.tabs.active_index].group_id is .None
+
+        // Auto-triggered SHA-256 verified binary download (.pdf) + Downloads Popover.
+        let pdf_bytes: [u8] = "%PDF-1.7 BlueBlood Verified Binary Payload"
+        dispatch(mut s1, .NetFetchCompleted {
+            tab_id: s1.tabs.tabs[s1.tabs.active_index].id
+            final_url: "https://docs.test/files/manual.pdf"
+            status: 200
+            content_type: "application/octet-stream"
+            encoding_used: "identity"
+            title_hint: .None
+            raw_bytes: pdf_bytes.to_vec()
+        })
+        assert s1.downloads.len() == 1
+        assert s1.downloads[0].filename == "manual.pdf"
+        assert s1.downloads[0].status == .Verified
+        dispatch(mut s1, .ToggleDownloadsPopover)
+        assert s1.downloads_popover_open
+
+        // Headless 1280x820 render across blood://settings, blood://passwords, blood://history, blood://bookmarks, and Downloads Popover.
+        let scene = ui.Scene.open<blue_blood.msg.Msg>(1024, 1280.0, 820.0)
+        defer scene.close()
+        let fake = ui.FakeShell {}
+        for route_u in ["blood://settings", "blood://passwords", "blood://history", "blood://bookmarks", "blood://shields"] {
+            dispatch(mut s1, .QuickNavigate { raw: route_u.clone() })
+            scene.invalidate()
+            let _ = scene.step_with(s1, mut fake, ui.OutlineText {}, blue_blood.shell.draw)
+        }
+        assert fake.presented >= 5
+
+        // --- SESSION 2: restart against same SQLite DB and verify all settings, custom rules, & vault entries survived! ---
+        let s2 = blue_blood.shell.BrowserState.new()
+        s2.attach_profile_db(db_path)
+        assert !s2.dark_mode
+        assert s2.search_engine == .DuckDuckGo
+        assert s2.tabs.home_url == "https://blood-lang.org"
+        assert s2.custom_shield_rules.len() == 1
+        assert s2.blocker.should_block_pure("https://sub.phase11-ad.example/script.js", true)
+        assert s2.vault_entries.len() == 1
+
+        // History search + bookmark delete + vault delete.
+        dispatch(mut s2, .HistorySearchEdited { text: "manual" })
+        dispatch(mut s2, .ClearHistoryRange { hours: 1 })
+        dispatch(mut s2, .SelectBookmarkFolder { folder: "Bar" })
+        dispatch(mut s2, .DeleteBookmark { url: "https://blood-lang.org" })
+        dispatch(mut s2, .VaultDeleteEntry { origin: "https://github.com", username: "hari" })
+        assert s2.vault_entries.is_empty()
+    }
+}

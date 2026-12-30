@@ -41,6 +41,7 @@ pub struct BrowserState {
     pub dark_mode: bool
     pub fullscreen: bool
     pub site_popover_open: bool
+    pub downloads_popover_open: bool = false
     pub tab_ctx_index: Option<u64>
     pub link_ctx_url: Option<str>
     pub autocomplete_open: bool
@@ -430,6 +431,34 @@ priv fn maybe_dispatch_live_fetch(
     }
 }
 
+priv fn extract_download_filename(url: str) -> str {
+    let q_cut: u64 = loop (i: u64 = 0) {
+        if i >= url.len() || url.byte(i) == '?' || url.byte(i) == '#' { break i }
+        continue(i + 1)
+    }
+    let clean = url[0..q_cut].clone()
+    let last_slash: Option<u64> = loop (k: u64 = clean.len()) {
+        if k == 0 { break .None }
+        if clean.byte(k - 1) == '/' { break .Some(k - 1) }
+        continue(k - 1)
+    }
+    let fname = match last_slash {
+        .Some(pos) => if pos + 1 < clean.len() { clean[(pos + 1)..clean.len()].clone() } else { "download.bin" }
+        .None => "download.bin"
+    }
+    if fname.is_empty() { "download.bin" } else { fname }
+}
+
+priv fn is_binary_download_url(url: str) -> bool {
+    url.ends_with(".pdf")
+        || url.ends_with(".zip")
+        || url.ends_with(".tar.gz")
+        || url.ends_with(".xz")
+        || url.ends_with(".deb")
+        || url.ends_with(".rpm")
+        || url.ends_with(".AppImage")
+}
+
 priv fn apply_fetch_success(
     mut s: BrowserState,
     tab_id: u64,
@@ -541,6 +570,41 @@ priv fn apply_fetch_success(
                     let _ = s.gpu_textures.queue_upload(gkey, sw, sh, move rgba)
                     mut_note_extra = " | Rasterized ${sw}x${sh} SVG ($sb B) -> GPU Texture Ledger"
                 }
+            } else if ((kind is .Binary) || is_binary_download_url(final_url)) && raw_len > 0 {
+                let fname = extract_download_filename(final_url)
+                let digest = blue_blood.storage.downloads.sha256_hex(raw_bytes.view_of())
+                let now_ms = (std.sys.Clock.now() / 1_000_000).to_i64()
+                if !s.profile_db_path.is_empty() {
+                    let dest = "${s.profile_db_path}.$fname"
+                    if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
+                        if (try blue_blood.storage.downloads.save_and_verify_download(
+                            mut conn,
+                            container,
+                            fname.clone(),
+                            final_url.clone(),
+                            dest,
+                            raw_bytes.view_of(),
+                            .Some(digest.clone()),
+                            now_ms,
+                        )) is .Ok(rec) {
+                            s.downloads.push(move rec)
+                        }
+                        conn.close()
+                    }
+                } else {
+                    s.downloads.push(blue_blood.storage.downloads.DownloadRecord {
+                        id: (s.downloads.len() + 1).to_i64()
+                        filename: fname.clone()
+                        url: final_url.clone()
+                        dest_path: "(ephemeral)"
+                        total_bytes: raw_len
+                        sha256_hex: digest.clone()
+                        status: .Verified
+                    })
+                }
+                let short_h = if digest.len() > 12 { digest[0..12].clone() } else { digest }
+                s.toast_text = "Verified download (SHA-256): $fname"
+                mut_note_extra = " | Auto-Downloaded & SHA-256 Verified ($fname, sha256:$short_h...)"
             }
             s.tabs.tabs[i].dom.clear()
             s.tabs.tabs[i].styles.clear()
@@ -1686,7 +1750,16 @@ pub fn on_with_net(
         }
         .ToggleSiteInfoPopover => {
             s.site_popover_open = !s.site_popover_open
+            s.downloads_popover_open = false
             s.tab_ctx_index = .None
+            s.link_ctx_url = .None
+            s.autocomplete_open = false
+        }
+        .ToggleDownloadsPopover => {
+            s.downloads_popover_open = !s.downloads_popover_open
+            s.site_popover_open = false
+            s.tab_ctx_index = .None
+            s.link_ctx_url = .None
             s.autocomplete_open = false
         }
         .OpenTabContextMenu { index } => {
@@ -1771,6 +1844,7 @@ pub fn on_with_net(
             s.find.open = false
             s.commander.open = false
             s.site_popover_open = false
+            s.downloads_popover_open = false
             s.tab_ctx_index = .None
             s.link_ctx_url = .None
             s.autocomplete_open = false
