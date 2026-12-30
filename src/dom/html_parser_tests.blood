@@ -1,0 +1,66 @@
+namespace blue_blood.dom.html_parser_tests
+
+test "RFC 3986 relative URL resolver handles paths, dot segments, fragments, and blocks javascript:" {
+    let base = "https://blood-lang.org/docs/guide/intro.html#top"
+
+    assert blue_blood.dom.html_parser.resolve_relative_url(base, "./ownership.html") == "https://blood-lang.org/docs/guide/ownership.html"
+    assert blue_blood.dom.html_parser.resolve_relative_url(base, "../changelog.html") == "https://blood-lang.org/docs/changelog.html"
+    assert blue_blood.dom.html_parser.resolve_relative_url(base, "/api/std?v=2") == "https://blood-lang.org/api/std?v=2"
+    assert blue_blood.dom.html_parser.resolve_relative_url(base, "//cdn.blood-lang.org/logo.png") == "https://cdn.blood-lang.org/logo.png"
+    assert blue_blood.dom.html_parser.resolve_relative_url(base, "#borrowing") == "https://blood-lang.org/docs/guide/intro.html#borrowing"
+    assert blue_blood.dom.html_parser.resolve_relative_url(base, "?lang=en") == "https://blood-lang.org/docs/guide/intro.html?lang=en"
+    assert blue_blood.dom.html_parser.resolve_relative_url(base, "JAVASCRIPT:alert(1)") == ""
+    assert blue_blood.dom.html_parser.resolve_relative_url(base, "data:text/html,evil") == ""
+}
+
+test "HTML5 parser decodes entities, skips script/style/svg, resolves links, and recovers unclosed tags" {
+    let sample: [u8] = """
+<!doctype html>
+<html>
+  <head>
+    <title>Blood &amp; Zero-GC &mdash; Docs</title>
+    <style>body { color: red; }</style>
+    <script>console.log("<p>ignore me</p>");</script>
+  </head>
+  <body>
+    <!-- hidden comment -->
+    <svg><text>svg noise</text></svg>
+    <main id="content" class="prose">
+      <h1>Welcome to Blood</h1>
+      <p>Fast &amp; safe: <code>x &lt; y</code>
+      <p>Read the <a href="./changelog.html">Changelog &rarr;</a></p>
+      <img src="/card.png" alt="Blood Logo">
+    </main>
+  </body>
+</html>
+"""
+    let dom = blue_blood.dom.html_parser.parse_html(sample, "https://blood-lang.org/docs/index.html")
+    assert dom.title == "Blood & Zero-GC \u{2014} Docs"
+    assert dom.link_count() == 1
+    assert dom.node_count() >= 10
+
+    let saw_script_noise: bool = false
+    let saw_resolved_link: bool = false
+    let saw_img_alt: bool = false
+    let saw_decoded_code: bool = false
+
+    for node in dom.nodes {
+        if node.text.contains("ignore me") || node.text.contains("color: red") || node.text.contains("svg noise") {
+            saw_script_noise = true
+        }
+        if (node.kind is .Element { tag: .A }) && node.href == "https://blood-lang.org/docs/changelog.html" {
+            saw_resolved_link = true
+        }
+        if (node.kind is .Element { tag: .Img }) && node.text == "Blood Logo" && node.href == "https://blood-lang.org/card.png" {
+            saw_img_alt = true
+        }
+        if node.kind == .Text && node.text == "x < y" {
+            saw_decoded_code = true
+        }
+    }
+
+    assert !saw_script_noise
+    assert saw_resolved_link
+    assert saw_img_alt
+    assert saw_decoded_code
+}

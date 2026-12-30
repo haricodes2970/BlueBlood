@@ -171,8 +171,19 @@ priv fn apply_fetch_success(
         s.http_cache.store(container, final_url, move entry)
         s.tabs.tabs[i].loading = false
         s.tabs.tabs[i].url = final_url.clone()
-        if title_hint is .Some(extracted_title) {
-            s.tabs.tabs[i].title = extracted_title.clone()
+        if kind is .Html {
+            let parsed_dom = blue_blood.dom.html_parser.parse_html(raw_bytes.view_of(), final_url)
+            if !parsed_dom.title.is_empty() {
+                s.tabs.tabs[i].title = parsed_dom.title.clone()
+            } else if title_hint is .Some(extracted_title) {
+                s.tabs.tabs[i].title = extracted_title.clone()
+            }
+            s.tabs.tabs[i].dom = move parsed_dom
+        } else {
+            if title_hint is .Some(extracted_title) {
+                s.tabs.tabs[i].title = extracted_title.clone()
+            }
+            s.tabs.tabs[i].dom.clear()
         }
         s.tabs.tabs[i].page_buffer = "[HTTP $status | ${kind.label()} | Encoding: $encoding_used | $raw_len B]\n$preview_text"
     }
