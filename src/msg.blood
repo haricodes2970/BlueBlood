@@ -24,6 +24,19 @@ pub enum Msg {
     ToggleStripLayout
     DiscardTab { index: u64 }
     DiscardAllBackground
+    PurgeHttpCache
+    NetFetchCompleted {
+        tab_id: u64
+        final_url: str
+        status: u16
+        content_type: str
+        raw_bytes: Vec<u8>
+    }
+    NetFetchFailed {
+        tab_id: u64
+        url: str
+        reason: str
+    }
     OmniboxEdited { text: str }
     SubmitOmnibox
     QuickNavigate { raw: str }

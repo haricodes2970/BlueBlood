@@ -1,0 +1,57 @@
+namespace blue_blood.net.cache_tests
+
+test "MIME body sniffer detects HTML, JSON, SVG, PNG magic bytes, and binary payloads" {
+    let html_bytes: [u8] = "  <!DOCTYPE html><html><body>hi</body></html>"
+    assert blue_blood.net.cache.sniff_content_kind(.None, html_bytes) == .Html
+
+    let json_bytes: [u8] = "{\"ok\":true}"
+    assert blue_blood.net.cache.sniff_content_kind(.None, json_bytes) == .Json
+
+    let svg_bytes: [u8] = "<svg viewBox='0 0 10 10'></svg>"
+    assert blue_blood.net.cache.sniff_content_kind(.Some("image/svg+xml; charset=utf-8"), svg_bytes) == .XmlOrSvg
+
+    let png_magic: Vec<u8> = [137, 'P', 'N', 'G', 13, 10, 26, 10, 0]
+    assert blue_blood.net.cache.sniff_content_kind(.Some("text/plain"), png_magic.view_of()) == .Image
+
+    let bad_utf8: Vec<u8> = [255, 254, 0, 128]
+    assert blue_blood.net.cache.sniff_content_kind(.None, bad_utf8.view_of()) == .Binary
+}
+
+test "HTTP cache isolates Personal vs Work containers and bypasses Private tabs" {
+    let c = blue_blood.net.cache.HttpResponseCache.new()
+    let resp = blue_blood.net.cache.CachedResponse {
+        status: 200
+        final_url: "https://blood-lang.org"
+        content_type: "text/html"
+        kind: .Html
+        body_text: "<html>Blood</html>"
+        raw_byte_len: 18
+    }
+
+    c.store(.Personal, "https://blood-lang.org", resp.clone())
+    assert c.lookup(.Personal, "https://blood-lang.org") is .Some(_)
+    assert c.lookup(.Work, "https://blood-lang.org") is .None
+
+    c.store(.Private, "https://blood-lang.org", move resp)
+    assert c.lookup(.Private, "https://blood-lang.org") is .None
+    assert c.entry_count() == 1
+    assert c.used_bytes() > 18
+}
+
+test "HTTP TinyLFU cache strictly enforces byte budget cap and evicts older payloads" {
+    let small = blue_blood.net.cache.HttpResponseCache.with_budget(16, 450)
+    for i in 0..8 {
+        let u = "https://example.org/page_$i"
+        let r = blue_blood.net.cache.CachedResponse {
+            status: 200
+            final_url: u.clone()
+            content_type: "text/plain"
+            kind: .PlainText
+            body_text: "0123456789012345678901234567890123456789"
+            raw_byte_len: 40
+        }
+        small.store(.Personal, u, move r)
+        assert small.used_bytes() <= 450
+    }
+    assert small.stats().evicted_capacity > 0
+}
