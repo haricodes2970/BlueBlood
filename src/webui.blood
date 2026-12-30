@@ -506,7 +506,7 @@ priv fn draw_about_page(
         mut v,
         "about_card",
         "blood://about - Blue Blood Architecture",
-        "Blue Blood v0.6.0 (Phase 6 SQLite WAL Persistence, SHA-256 Downloads & Vault) | Blood 0.0.27 | Linux x86_64 Native pkg/ui | Zero-GC",
+        "Blue Blood v0.7.0 (Phase 7 Commander, DevTools, OpenSSL 3 TLS/Crypto & LTO Release) | Blood 0.0.27 | Linux x86_64 Native pkg/ui | Zero-GC",
         .Elevated,
         theme,
     ) { mut v =>

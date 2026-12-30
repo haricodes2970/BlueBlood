@@ -1,0 +1,91 @@
+namespace blue_blood.bench
+
+/// Benchmark Shields 4 KB Bloom + Radix Trie hot path (zero heap allocs/check).
+pub fn bench_shields_bloom_check(mut b: std.perf.Bencher) -> u64 {
+    let blocker = blue_blood.shields.blocker.ShieldsBlocker.with_defaults()
+    let acc: u64 = 0u64
+    while b.step() {
+        let hit = blocker.should_block_pure("https://stats.g.doubleclick.net/pixel.js", true)
+        let clean = blocker.should_block_pure("https://blood-lang.org/docs/guide", true)
+        if hit && !clean {
+            acc = acc.wrapping_add(1u64)
+        }
+    }
+    acc
+}
+
+/// Benchmark streaming HTML5 Arena DOM parser on a multi-section document.
+pub fn bench_html5_arena_parse(mut b: std.perf.Bencher) -> u64 {
+    let html: [u8] = """
+<!doctype html>
+<html>
+  <head><title>Blood &amp; Zero-GC</title><style>.card { padding: 12px; background: #1e293b; }</style></head>
+  <body>
+    <nav><a href="/home">Home</a><a href="/docs">Docs</a></nav>
+    <article class="card">
+      <h1>Flat Index Arena DOM</h1>
+      <p>Every node sits in a contiguous Vec with u32 intrusive siblings.</p>
+      <pre><code>let dom = parse_html(bytes, url)</code></pre>
+    </article>
+  </body>
+</html>
+"""
+    let acc: u64 = 0u64
+    while b.step() {
+        let dom = blue_blood.dom.html_parser.parse_html(html, "https://blood-lang.org/bench")
+        acc = acc.wrapping_add(dom.node_count())
+    }
+    acc
+}
+
+/// Benchmark CSS Cascade + Block/Flexbox layout + viewport-culled DisplayList.
+pub fn bench_css_cascade_layout(mut b: std.perf.Bencher) -> u64 {
+    let html: [u8] = """
+<html>
+  <head><style>.row { display: flex; flex-direction: row; gap: 12px; } .c { background: #0f172a; border: 1px solid #38bdf8; padding: 8px; height: 60px; }</style></head>
+  <body>
+    <div class="ad-banner">Ad</div>
+    <div class="row"><div class="c">Col 1</div><div class="c">Col 2</div><div class="c">Col 3</div></div>
+  </body>
+</html>
+"""
+    let dom = blue_blood.dom.html_parser.parse_html(html, "https://blood-lang.org/layout")
+    let sheet = blue_blood.css.parser.parse_dom_stylesheets(dom)
+    let acc: u64 = 0u64
+    while b.step() {
+        let styles = blue_blood.css.cascade.resolve_styles(
+            dom,
+            sheet,
+            blue_blood.css.cascade.CascadeOptions { shields_up: true, dark_mode: true },
+        )
+        let lt = blue_blood.layout.box_tree.compute_layout(dom, styles, 960.0, 1.0)
+        let dl = blue_blood.paint.display_list.build_display_list(lt, 0.0, 720.0)
+        acc = acc.wrapping_add(dl.cmds.len())
+    }
+    acc
+}
+
+/// Benchmark `Ctrl+Space` fuzzy Commander ranking over commands, tabs, bookmarks, and history.
+pub fn bench_fuzzy_commander_rank(mut b: std.perf.Bencher) -> u64 {
+    let tabs = blue_blood.tabs.TabManager.new()
+    let _ = tabs.open_tab(blue_blood.url_util.resolve_omnibox("https://blood-lang.org", .BraveSearch), .Personal)
+    let _ = tabs.open_tab(blue_blood.url_util.resolve_omnibox("https://github.com/haricodes2970/BlueBlood", .BraveSearch), .Work)
+    let bms = [
+        blue_blood.msg.BookmarkItem { title: "Blood Lang", url: "https://blood-lang.org" }
+        blue_blood.msg.BookmarkItem { title: "BlueBlood Repo", url: "https://github.com/haricodes2970/BlueBlood" }
+    ]
+    let hist = [
+        blue_blood.storage.history.HistoryRecord {
+            url: "https://blood-lang.org/docs"
+            title: "Blood Docs"
+            visit_count: 8
+            last_visited_ms: 1000
+        }
+    ]
+    let acc: u64 = 0u64
+    while b.step() {
+        let hits = blue_blood.commander.rank_commands("split", tabs, bms, hist)
+        acc = acc.wrapping_add(hits.len())
+    }
+    acc
+}

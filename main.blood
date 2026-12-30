@@ -2,7 +2,7 @@ namespace blue_blood
 
 /// Diagnostic banner used by `--version` and `--smoke` CLI verification.
 pub fn banner() -> str {
-    "Blue Blood v0.6.0 (Phase 6 SQLite WAL Persistence, SHA-256 Downloads & Redacted Vault | Blood 0.0.27 | Zero-GC)\n"
+    "Blue Blood v0.7.0 (Phase 7 Commander, DevTools, OpenSSL 3 TLS/Crypto & LTO Release | Blood 0.0.27 | Zero-GC)\n"
 }
 
 priv fn run_cli_profile_check() -> u8 needs { std.sys.Stdio, crypto.Crypto } fails { std.sys.IoError } {
@@ -154,8 +154,10 @@ pub fn main() -> u8 {
         std.sys.Host,
         std.tasks.PoolTasks,
         ui.WindowHost,
-        tls.Unaudited,
-        crypto.Unaudited,
+        tls.openssl.Sys,
+        tls.openssl.Live,
+        crypto.openssl.Sys,
+        crypto.openssl.Live,
         http.DnsLookup,
         http.ClientFetch(fetch_cfg),
         http.Client.Redirects(redirect_cfg),
