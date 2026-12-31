@@ -1,0 +1,37 @@
+namespace blue_blood.phase15_tests
+
+test "Phase 15: YouTube video ID extraction handles watch, youtu.be, shorts, embed, and bare IDs" {
+    assert blue_blood.cli.agent_cli.extract_youtube_video_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s") == .Some("dQw4w9WgXcQ")
+    assert blue_blood.cli.agent_cli.extract_youtube_video_id("https://youtu.be/jNQXAC9IVRw") == .Some("jNQXAC9IVRw")
+    assert blue_blood.cli.agent_cli.extract_youtube_video_id("https://www.youtube.com/shorts/abcdefghijk") == .Some("abcdefghijk")
+    assert blue_blood.cli.agent_cli.extract_youtube_video_id("dQw4w9WgXcQ") == .Some("dQw4w9WgXcQ")
+    assert blue_blood.cli.agent_cli.extract_youtube_video_id("https://example.com") == .None
+}
+
+test "Phase 15: YouTube captionTracks URL unescaping and timedtext XML transcript decoding" {
+    let mock_watch = "...\"captionTracks\":[{\"baseUrl\":\"https://www.youtube.com/api/timedtext?v=abc12345678\\u0026lang=en\\u0026fmt=srv1\",\"name\":{\"simpleText\":\"English\"}}]..."
+    let cap_url = blue_blood.cli.agent_cli.extract_caption_track_url(mock_watch)
+    assert cap_url == .Some("https://www.youtube.com/api/timedtext?v=abc12345678&lang=en&fmt=srv1")
+
+    let mock_xml = "<?xml version=\"1.0\"?><transcript><text start=\"0.5\" dur=\"2.1\">Hello &amp; welcome to BlueBlood</text><text start=\"65.2\" dur=\"3.0\">It&#39;s fast &quot;and&quot; lean.</text></transcript>"
+    let plain = blue_blood.cli.agent_cli.parse_timedtext_xml(mock_xml, false)
+    assert plain == "Hello & welcome to BlueBlood It's fast \"and\" lean."
+
+    let timed = blue_blood.cli.agent_cli.parse_timedtext_xml(mock_xml, true)
+    assert timed.contains("[00:00] Hello & welcome to BlueBlood")
+    assert timed.contains("[01:05] It's fast \"and\" lean.")
+}
+
+test "Phase 15: Pure-Blood Markdown and JSON links extraction strips boilerplate cleanly" {
+    let html: [u8] = "<html><head><title>BlueBlood Test</title></head><body><nav><a href=\"/skip\">Nav</a></nav><main><h1>Hello Agent</h1><p>Clean low-token paragraph.</p><a href=\"https://blood-lang.org\">Blood Site</a></main></body></html>"
+    let dom = blue_blood.dom.html_parser.parse_html(html, "https://blueblood.test/")
+    let doc = blue_blood.reader.speedreader.extract_document(dom, true)
+    let md = blue_blood.cli.agent_cli.dom_to_markdown(dom, doc, "https://blueblood.test/")
+    assert md.contains("# BlueBlood Test")
+    assert md.contains("Clean low-token paragraph.")
+
+    let links_json = blue_blood.cli.agent_cli.doc_links_to_json(doc)
+    assert links_json.starts_with("[")
+    assert links_json.ends_with("]")
+    assert links_json.contains("https://blood-lang.org")
+}

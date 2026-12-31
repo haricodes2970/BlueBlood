@@ -1,0 +1,563 @@
+namespace blue_blood.cli.agent_cli
+
+/// Escape a string for safe JSON emission (RFC 8259).
+pub fn json_escape(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len() + 16)
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if b == '"' {
+            out.push_bytes("\\\"")
+        } else if b == '\\' {
+            out.push_bytes("\\\\")
+        } else if b == '\n' {
+            out.push_bytes("\\n")
+        } else if b == '\r' {
+            out.push_bytes("\\r")
+        } else if b == '\t' {
+            out.push_bytes("\\t")
+        } else if b < 32 {
+            out.push_byte(' ')
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn find_substr(hay: str, needle: str, start: u64) -> Option<u64> {
+    let n = hay.len()
+    let m = needle.len()
+    if m == 0 || start + m > n {
+        return .None
+    }
+    let last = n - m
+    loop (i: u64 = start) {
+        if i > last {
+            break .None
+        }
+        let matched: bool = loop (j: u64 = 0) {
+            if j >= m {
+                break true
+            }
+            if hay.byte(i + j) != needle.byte(j) {
+                break false
+            }
+            continue(j + 1)
+        }
+        if matched {
+            break .Some(i)
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn is_yt_id_char(b: u8) -> bool {
+    (b >= 'a' && b <= 'z')
+        || (b >= 'A' && b <= 'Z')
+        || (b >= '0' && b <= '9')
+        || b == '-'
+        || b == '_'
+}
+
+priv fn take_yt_id(s: str, start: u64) -> Option<str> {
+    let n = s.len()
+    let end: u64 = loop (i: u64 = start) {
+        if i >= n || !is_yt_id_char(s.byte(i)) {
+            break i
+        }
+        continue(i + 1)
+    }
+    if end >= start + 11 {
+        .Some(s[start..(start + 11)].clone())
+    } else {
+        .None
+    }
+}
+
+/// Extract an 11-character YouTube video ID from any watch, youtu.be, shorts, embed, or bare ID input.
+pub fn extract_youtube_video_id(raw: str) -> Option<str> {
+    let s = raw.trim()
+    if s.len() == 11 {
+        let all_ok: bool = loop (i: u64 = 0) {
+            if i >= 11 { break true }
+            if !is_yt_id_char(s.byte(i)) { break false }
+            continue(i + 1)
+        }
+        if all_ok {
+            return .Some(s)
+        }
+    }
+    if find_substr(s, "v=", 0) is .Some(p) {
+        if take_yt_id(s, p + 2) is .Some(id) {
+            return .Some(id)
+        }
+    }
+    if find_substr(s, "youtu.be/", 0) is .Some(p) {
+        if take_yt_id(s, p + 9) is .Some(id) {
+            return .Some(id)
+        }
+    }
+    if find_substr(s, "/shorts/", 0) is .Some(p) {
+        if take_yt_id(s, p + 8) is .Some(id) {
+            return .Some(id)
+        }
+    }
+    if find_substr(s, "/embed/", 0) is .Some(p) {
+        if take_yt_id(s, p + 7) is .Some(id) {
+            return .Some(id)
+        }
+    }
+    .None
+}
+
+priv fn unescape_json_url(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let n = raw.len()
+    let i: u64 = 0
+    while i < n {
+        if raw.byte(i) == '\\' && i + 1 < n {
+            let nxt = raw.byte(i + 1)
+            if nxt == '/' {
+                out.push_byte('/')
+                i += 2
+            } else if nxt == 'u'
+                && i + 5 < n
+                && raw.byte(i + 2) == '0'
+                && raw.byte(i + 3) == '0'
+                && raw.byte(i + 4) == '2'
+                && raw.byte(i + 5) == '6'
+            {
+                out.push_byte('&')
+                i += 6
+            } else if nxt == '"' || nxt == '\\' {
+                out.push_byte(nxt)
+                i += 2
+            } else {
+                out.push_byte(raw.byte(i))
+                i += 1
+            }
+        } else {
+            out.push_byte(raw.byte(i))
+            i += 1
+        }
+    }
+    out.to_str() ?? raw
+}
+
+/// Extract the first `captionTracks` `baseUrl` from a YouTube watch page HTML payload.
+pub fn extract_caption_track_url(watch_html: str) -> Option<str> {
+    let .Some(ct_pos) = find_substr(watch_html, "\"captionTracks\":[", 0) else {
+        return .None
+    }
+    let .Some(bu_pos) = find_substr(watch_html, "\"baseUrl\":\"", ct_pos) else {
+        return .None
+    }
+    let val_start = bu_pos + 11
+    let val_end: u64 = loop (i: u64 = val_start) {
+        if i >= watch_html.len() { break i }
+        if watch_html.byte(i) == '"' && (i == val_start || watch_html.byte(i - 1) != '\\') {
+            break i
+        }
+        continue(i + 1)
+    }
+    if val_end <= val_start {
+        return .None
+    }
+    let raw_url = watch_html[val_start..val_end].clone()
+    .Some(unescape_json_url(raw_url))
+}
+
+priv fn decode_xml_entities(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let n = raw.len()
+    let i: u64 = 0
+    while i < n {
+        if raw.byte(i) == '&' {
+            if i + 4 < n && raw[i..(i + 5)] == "&amp;" {
+                out.push_byte('&')
+                i += 5
+            } else if i + 4 < n && raw[i..(i + 5)] == "&#39;" {
+                out.push_byte('\'')
+                i += 5
+            } else if i + 5 < n && raw[i..(i + 6)] == "&quot;" {
+                out.push_byte('"')
+                i += 6
+            } else if i + 3 < n && raw[i..(i + 4)] == "&lt;" {
+                out.push_byte('<')
+                i += 4
+            } else if i + 3 < n && raw[i..(i + 4)] == "&gt;" {
+                out.push_byte('>')
+                i += 4
+            } else if i + 5 < n && raw[i..(i + 6)] == "&apos;" {
+                out.push_byte('\'')
+                i += 6
+            } else {
+                out.push_byte('&')
+                i += 1
+            }
+        } else if raw.byte(i) == '\n' || raw.byte(i) == '\r' {
+            out.push_byte(' ')
+            i += 1
+        } else {
+            out.push_byte(raw.byte(i))
+            i += 1
+        }
+    }
+    (out.to_str() ?? raw).trim()
+}
+
+priv fn parse_u64_prefix(s: str) -> u64 {
+    let acc: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' {
+            break
+        }
+        acc = (acc * 10) + (b - '0').to_u64()
+    }
+    acc
+}
+
+priv fn format_mmss(total_sec: u64) -> str {
+    let mins = total_sec / 60
+    let secs = total_sec % 60
+    let m_pad = if mins < 10 { "0$mins" } else { "$mins" }
+    let s_pad = if secs < 10 { "0$secs" } else { "$secs" }
+    "[$m_pad:$s_pad]"
+}
+
+priv fn strip_xml_tags(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let in_tag = false
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if b == '<' {
+            in_tag = true
+        } else if b == '>' {
+            in_tag = false
+        } else if !in_tag {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? raw
+}
+
+/// Parse YouTube timedtext XML (`<text start="...">` or srv3 `<p t="...">`) into clean transcript text.
+pub fn parse_timedtext_xml(xml: str, with_timestamps: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(xml.len() / 2 + 128)
+    let use_p = find_substr(xml, "<text", 0) is .None && find_substr(xml, "<p ", 0) is .Some(_)
+    let open_tok = if use_p { "<p " } else { "<text" }
+    let close_tok = if use_p { "</p>" } else { "</text>" }
+    let pos: u64 = 0
+    let segments: u64 = 0
+    while pos < xml.len() {
+        let .Some(tag_start) = find_substr(xml, open_tok, pos) else {
+            break
+        }
+        let .Some(gt) = find_substr(xml, ">", tag_start) else {
+            break
+        }
+        let .Some(close_pos) = find_substr(xml, close_tok, gt + 1) else {
+            break
+        }
+        let header = xml[tag_start..gt].clone()
+        let raw_inner = strip_xml_tags(xml[(gt + 1)..close_pos].clone())
+        let inner = decode_xml_entities(decode_xml_entities(raw_inner))
+        if !inner.is_empty() {
+            if segments > 0 {
+                if with_timestamps {
+                    out.push_byte('\n')
+                } else {
+                    out.push_byte(' ')
+                }
+            }
+            if with_timestamps {
+                let sec: u64 = if use_p {
+                    if find_substr(header, "t=\"", 0) is .Some(tp) {
+                        parse_u64_prefix(header[(tp + 3)..header.len()].clone()) / 1000
+                    } else {
+                        0
+                    }
+                } else if find_substr(header, "start=\"", 0) is .Some(sp) {
+                    parse_u64_prefix(header[(sp + 7)..header.len()].clone())
+                } else {
+                    0
+                }
+                out.push_bytes(format_mmss(sec))
+                out.push_byte(' ')
+            }
+            out.push_bytes(inner)
+            segments += 1
+        }
+        pos = close_pos + close_tok.len()
+    }
+    out.to_str() ?? ""
+}
+
+/// Convert a parsed `DomTree` and `ExtractedDocument` into clean, token-lean Markdown.
+pub fn dom_to_markdown(
+    dom: blue_blood.dom.tree.DomTree,
+    doc: blue_blood.reader.speedreader.ExtractedDocument,
+    final_url: str,
+) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096)
+    if !dom.title.is_empty() {
+        out.push_bytes("# ${dom.title}\n")
+    }
+    out.push_bytes("Source: $final_url\n\n")
+
+    for blk in doc.blocks {
+        let txt = blk.text.trim()
+        match blk.kind {
+            .Heading { level } => {
+                if !txt.is_empty() {
+                    if level <= 1 {
+                        out.push_bytes("# $txt\n\n")
+                    } else if level == 2 {
+                        out.push_bytes("## $txt\n\n")
+                    } else {
+                        out.push_bytes("### $txt\n\n")
+                    }
+                }
+            }
+            .Paragraph => {
+                if !txt.is_empty() {
+                    out.push_bytes("$txt\n\n")
+                }
+            }
+            .ListItem => {
+                if !txt.is_empty() {
+                    out.push_bytes("- $txt\n")
+                }
+            }
+            .Link => {
+                if !txt.is_empty() && !blk.href.is_empty() {
+                    out.push_bytes("[$txt](${blk.href})\n")
+                }
+            }
+            .CodeBlock => {
+                if !txt.is_empty() {
+                    out.push_bytes("```\n$txt\n```\n\n")
+                }
+            }
+            .Quote => {
+                if !txt.is_empty() {
+                    out.push_bytes("> $txt\n\n")
+                }
+            }
+            .ImageAlt => {
+                if !txt.is_empty() {
+                    out.push_bytes("![Image]($txt)\n")
+                }
+            }
+            .Divider => {
+                out.push_bytes("---\n\n")
+            }
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Serialize extracted page links as a compact JSON array.
+pub fn doc_links_to_json(doc: blue_blood.reader.speedreader.ExtractedDocument) -> str {
+    let out = std.bytes.Bytes.with_capacity(2048)
+    out.push_bytes("[")
+    let count: u64 = 0
+    for blk in doc.blocks {
+        if blk.kind is .Link && !blk.href.is_empty() {
+            if count > 0 {
+                out.push_bytes(",")
+            }
+            let t = json_escape(blk.text.trim())
+            let u = json_escape(blk.href.trim())
+            out.push_bytes("{\"text\":\"$t\",\"url\":\"$u\"}")
+            count += 1
+        }
+    }
+    out.push_bytes("]")
+    out.to_str() ?? "[]"
+}
+
+priv fn resolve_cli_url(raw: str) -> str {
+    let res = blue_blood.url_util.resolve_omnibox(raw, .Google)
+    let upgrader = blue_blood.shields.https_upgrade.HttpsUpgrader.new()
+    let up = upgrader.apply(res.url, true)
+    up.url
+}
+
+/// Fetch any URL in Pure Blood (zero GTK/WebKit) and return clean Markdown.
+pub fn fetch_markdown(raw_url: str) -> Result<str, str> needs { http.Client } {
+    let target = resolve_cli_url(raw_url)
+    let job = blue_blood.net.client.FetchJob { tab_id: 1, url: target.clone(), shields_up: true }
+    match blue_blood.net.client.execute_fetch_job(job) {
+        .Success { final_url, raw_bytes, .. } => {
+            let dom = blue_blood.dom.html_parser.parse_html(raw_bytes.view_of(), final_url)
+            let doc = blue_blood.reader.speedreader.extract_document(dom, true)
+            .Ok(dom_to_markdown(dom, doc, final_url))
+        }
+        .Failure { reason, .. } => .Err("fetch failed for $target: $reason")
+    }
+}
+
+/// Fetch any URL in Pure Blood and return structured JSON array of page links.
+pub fn fetch_links_json(raw_url: str) -> Result<str, str> needs { http.Client } {
+    let target = resolve_cli_url(raw_url)
+    let job = blue_blood.net.client.FetchJob { tab_id: 1, url: target.clone(), shields_up: true }
+    match blue_blood.net.client.execute_fetch_job(job) {
+        .Success { final_url, raw_bytes, .. } => {
+            let dom = blue_blood.dom.html_parser.parse_html(raw_bytes.view_of(), final_url)
+            let doc = blue_blood.reader.speedreader.extract_document(dom, false)
+            .Ok(doc_links_to_json(doc))
+        }
+        .Failure { reason, .. } => .Err("fetch failed for $target: $reason")
+    }
+}
+
+/// Fetch raw HTML body in Pure Blood.
+pub fn fetch_raw_html(raw_url: str) -> Result<str, str> needs { http.Client } {
+    let target = resolve_cli_url(raw_url)
+    let job = blue_blood.net.client.FetchJob { tab_id: 1, url: target.clone(), shields_up: true }
+    match blue_blood.net.client.execute_fetch_job(job) {
+        .Success { raw_bytes, .. } => {
+            let b = std.bytes.Bytes.with_capacity(raw_bytes.len())
+            b.push_bytes(raw_bytes.view_of())
+            .Ok(b.to_str() ?? "")
+        }
+        .Failure { reason, .. } => .Err("fetch failed for $target: $reason")
+    }
+}
+
+priv fn hex_nibble(b: u8) -> i32 {
+    if b >= '0' && b <= '9' {
+        (b - '0').to_i32()
+    } else if b >= 'a' && b <= 'f' {
+        10 + (b - 'a').to_i32()
+    } else if b >= 'A' && b <= 'F' {
+        10 + (b - 'A').to_i32()
+    } else {
+        -1
+    }
+}
+
+priv fn percent_decode(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let n = raw.len()
+    let i: u64 = 0
+    while i < n {
+        let b = raw.byte(i)
+        if b == '+' {
+            out.push_byte(' ')
+            i += 1
+        } else if b == '%' && i + 2 < n {
+            let hi = hex_nibble(raw.byte(i + 1))
+            let lo = hex_nibble(raw.byte(i + 2))
+            if hi >= 0 && lo >= 0 {
+                out.push_byte(((hi * 16) + lo).to_u8())
+                i += 3
+            } else {
+                out.push_byte(b)
+                i += 1
+            }
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    out.to_str() ?? raw
+}
+
+priv fn unwrap_ddg_url(href: str) -> Option<str> {
+    if find_substr(href, "uddg=", 0) is .Some(p) {
+        let start = p + 5
+        let end: u64 = loop (i: u64 = start) {
+            if i >= href.len() || href.byte(i) == '&' { break i }
+            continue(i + 1)
+        }
+        if end > start {
+            return .Some(percent_decode(href[start..end].clone()))
+        }
+    }
+    if (href.starts_with("https://") || href.starts_with("http://")) && !href.contains("duckduckgo.com") {
+        return .Some(href.clone())
+    }
+    .None
+}
+
+/// Pure-Blood web search via DuckDuckGo HTML Lite (no API key, no JS required).
+pub fn fetch_search_results(query: str, as_json: bool) -> Result<str, str> needs { http.Client } {
+    let enc = blue_blood.url_util.percent_encode_query(query.trim())
+    let url = "https://html.duckduckgo.com/html/?q=$enc"
+    let job = blue_blood.net.client.FetchJob { tab_id: 1, url: url.clone(), shields_up: true }
+    match blue_blood.net.client.execute_fetch_job(job) {
+        .Success { final_url, raw_bytes, .. } => {
+            let dom = blue_blood.dom.html_parser.parse_html(raw_bytes.view_of(), final_url)
+            let doc = blue_blood.reader.speedreader.extract_document(dom, false)
+            let out = std.bytes.Bytes.with_capacity(2048)
+            if as_json {
+                out.push_bytes("[")
+            } else {
+                out.push_bytes("# Search Results: $query\n\n")
+            }
+            let count: u64 = 0
+            for blk in doc.blocks {
+                if blk.kind is .Link && !blk.href.is_empty() && !blk.text.trim().is_empty() && count < 12 {
+                    if unwrap_ddg_url(blk.href) is .Some(real_u) {
+                        let t = blk.text.trim()
+                        if as_json {
+                            if count > 0 { out.push_bytes(",") }
+                            out.push_bytes("{\"title\":\"${json_escape(t)}\",\"url\":\"${json_escape(real_u)}\"}")
+                        } else {
+                            out.push_bytes("${count + 1}. [$t]($real_u)\n")
+                        }
+                        count += 1
+                    }
+                }
+            }
+            if as_json {
+                out.push_bytes("]")
+            } else if count == 0 {
+                out.push_bytes("(No search links parsed; raw title: ${dom.title})\n")
+            }
+            .Ok(out.to_str() ?? "")
+        }
+        .Failure { reason, .. } => .Err("search failed: $reason")
+    }
+}
+
+/// Extract clean YouTube video transcript in Pure Blood (zero video download, ~3 KB text for AI).
+pub fn fetch_youtube_transcript(raw: str, with_timestamps: bool) -> Result<str, str> needs { http.Client } {
+    let .Some(vid) = extract_youtube_video_id(raw) else {
+        return .Err("invalid YouTube URL or 11-char video ID: $raw")
+    }
+    let watch_url = "https://www.youtube.com/watch?v=$vid"
+    let job = blue_blood.net.client.FetchJob { tab_id: 1, url: watch_url.clone(), shields_up: false }
+    match blue_blood.net.client.execute_fetch_job(job) {
+        .Success { raw_bytes, .. } => {
+            let wb = std.bytes.Bytes.with_capacity(raw_bytes.len())
+            wb.push_bytes(raw_bytes.view_of())
+            let watch_html = wb.to_str() ?? ""
+            let dom = blue_blood.dom.html_parser.parse_html(raw_bytes.view_of(), watch_url)
+            let title = if !dom.title.is_empty() { dom.title } else { "YouTube Video $vid" }
+
+            let .Some(cap_url) = extract_caption_track_url(watch_html) else {
+                return .Ok("# $title\nSource: $watch_url\n\n(No public caption track found for video ID $vid.)\n")
+            }
+            let cap_job = blue_blood.net.client.FetchJob { tab_id: 2, url: cap_url, shields_up: false }
+            match blue_blood.net.client.execute_fetch_job(cap_job) {
+                .Success { raw_bytes: xml_bytes, .. } => {
+                    let xb = std.bytes.Bytes.with_capacity(xml_bytes.len())
+                    xb.push_bytes(xml_bytes.view_of())
+                    let xml_str = xb.to_str() ?? ""
+                    let transcript = parse_timedtext_xml(xml_str, with_timestamps)
+                    if transcript.is_empty() {
+                        .Ok("# $title\nSource: $watch_url\n\n(Caption track returned empty transcript.)\n")
+                    } else {
+                        .Ok("# $title\nSource: $watch_url\n\n$transcript\n")
+                    }
+                }
+                .Failure { reason, .. } => .Err("caption fetch failed: $reason")
+            }
+        }
+        .Failure { reason, .. } => .Err("YouTube fetch failed: $reason")
+    }
+}

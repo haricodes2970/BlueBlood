@@ -5,6 +5,40 @@ pub fn banner() -> str {
     "BlueBlood v0.04 (Minimal & Full Hybrid | Google Default | Warm Blue & BBB | OpenSSL 3 | Zero-GC)\n"
 }
 
+priv fn run_cli_help() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(banner())?
+    let help_txt = """
+Usage:
+  blueblood [url]                    Launch Minimal/Full Hybrid GUI
+  blueblood --lite [url]             Launch 100% Pure-Blood zero-JS GUI
+  blueblood markdown <url>           Headless clean Markdown (~20 MB RAM)
+  blueblood links <url>              Headless structured JSON links
+  blueblood html <url>               Headless raw HTML
+  blueblood search <query> [--json]  Headless web search
+  blueblood yt-transcript <url|id> [--timestamps]  YouTube transcript for AI
+  blueblood mcp                      Start Pure-Blood MCP server (stdio JSON-RPC 2.0)
+  blueblood --version | --smoke | --profile-check
+"""
+    std.sys.Stdio.write_out(help_txt)?
+    0
+}
+
+priv fn write_cli_result(res: Result<str, str>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    match res {
+        .Ok(text) => {
+            std.sys.Stdio.write_out(text)?
+            if !text.ends_with("\n") {
+                std.sys.Stdio.write_out("\n")?
+            }
+            0
+        }
+        .Err(err) => {
+            std.sys.Stdio.write_out("error: $err\n")?
+            1
+        }
+    }
+}
+
 priv fn run_cli_profile_check() -> u8 needs { std.sys.Stdio, crypto.Crypto } fails { std.sys.IoError } {
     provide { std.sys.MemFs() } {
         let .Ok(conn) = (try blue_blood.storage.db.open_and_migrate("/mem/diag.db")) else {
@@ -178,6 +212,57 @@ pub fn main() -> u8 {
                     std.sys.IoError { kind, .. } => {
                         if kind is .BrokenPipe { 0 } else { 1 }
                     }
+                }
+            }
+            if first == "--help" || first == "-h" || first == "help" {
+                return try {
+                    run_cli_help()?
+                } catch {
+                    std.sys.IoError { .. } => 1
+                }
+            }
+            if first == "markdown" && args.len() > 1 {
+                return try {
+                    write_cli_result(blue_blood.cli.agent_cli.fetch_markdown(args[1]))?
+                } catch {
+                    std.sys.IoError { .. } => 1
+                }
+            }
+            if first == "links" && args.len() > 1 {
+                return try {
+                    write_cli_result(blue_blood.cli.agent_cli.fetch_links_json(args[1]))?
+                } catch {
+                    std.sys.IoError { .. } => 1
+                }
+            }
+            if first == "html" && args.len() > 1 {
+                return try {
+                    write_cli_result(blue_blood.cli.agent_cli.fetch_raw_html(args[1]))?
+                } catch {
+                    std.sys.IoError { .. } => 1
+                }
+            }
+            if first == "search" && args.len() > 1 {
+                let as_json = args.len() > 2 && args[args.len() - 1] == "--json"
+                let q_end = if as_json { args.len() - 1 } else { args.len() }
+                let qb = std.bytes.Bytes.with_capacity(128)
+                for i in 1..q_end {
+                    if i > 1 { qb.push_byte(' ') }
+                    qb.push_bytes(args[i])
+                }
+                let q = qb.to_str() ?? ""
+                return try {
+                    write_cli_result(blue_blood.cli.agent_cli.fetch_search_results(q, as_json))?
+                } catch {
+                    std.sys.IoError { .. } => 1
+                }
+            }
+            if (first == "yt-transcript" || first == "transcript") && args.len() > 1 {
+                let with_ts = args.len() > 2 && (args[2] == "--timestamps" || args[2] == "-t")
+                return try {
+                    write_cli_result(blue_blood.cli.agent_cli.fetch_youtube_transcript(args[1], with_ts))?
+                } catch {
+                    std.sys.IoError { .. } => 1
                 }
             }
             if first == "--smoke" {
