@@ -69,10 +69,14 @@ typedef struct {
     int32_t    container;
     bool       is_private;
     bool       is_slept;
+    bool       is_muted;
     GtkWidget *tab_box;
     GtkWidget *tab_btn;
     GtkWidget *tab_dot;
+    GtkWidget *tab_favicon;
     GtkWidget *tab_label;
+    GtkWidget *audio_btn;
+    GtkWidget *audio_icon;
     GtkWidget *close_btn;
     GtkWidget *page_holder; /* GtkBox inside GtkStack */
     GtkWidget *webview;     /* WebKitWebView or NULL when slept */
@@ -91,6 +95,7 @@ typedef struct {
     guint             heartbeat_id;
     char             *profile_dir;
     GtkWidget        *window;
+    GtkWidget        *header_bar;
     GtkCssProvider   *css_provider;
     GtkWidget        *root_vbox;
     GtkWidget        *tab_strip;
@@ -103,10 +108,16 @@ typedef struct {
     GtkWidget        *home_btn;
     GtkWidget        *lock_icon;
     GtkWidget        *omnibox;
+    GtkListStore     *ac_store;
+    GtkEntryCompletion *ac_comp;
     GtkWidget        *star_btn;
     GtkWidget        *star_icon;
     GtkWidget        *perf_pill_btn;
     GtkWidget        *agent_btn;
+    GtkWidget        *dl_btn;
+    GtkWidget        *dl_popover;
+    GtkWidget        *dl_list_box;
+    GtkWidget        *dl_empty_lbl;
     GtkWidget        *shields_btn;
     GtkWidget        *menu_btn;
     GtkWidget        *menu_popover;
@@ -115,6 +126,9 @@ typedef struct {
     GtkWidget        *search_btn;
     GtkWidget        *theme_btn;
     GtkWidget        *bm_bar;
+    GtkWidget        *find_bar;
+    GtkWidget        *find_entry;
+    GtkWidget        *find_count_lbl;
     GtkWidget        *progress_bar;
     GtkWidget        *web_stack;
     int               ipc_fd;
@@ -212,7 +226,18 @@ static GdkPixbuf *bb_make_logo_pixbuf(int size) {
 /* Warm Blue Theme CSS: Strictly 2 Palettes — Sapphire & Twilight (Dark) + Warm Porcelain (Light) */
 static const char *BB_CSS_DARK =
     "window.bb-window { background-color: #0A0F1D; color: #F1F5F9; }"
-    ".bb-tabstrip { background-color: #0A0F1D; padding: 6px 8px 0px 8px; }"
+    "headerbar.bb-headerbar { background-color: #0A0F1D; background-image: none; border-bottom: none; box-shadow: none; padding: 4px 6px 0px 8px; min-height: 38px; }"
+    "headerbar.bb-headerbar button.titlebutton { color: #94A3B8; background: transparent; border: none; box-shadow: none; min-width: 26px; min-height: 26px; border-radius: 999px; }"
+    "headerbar.bb-headerbar button.titlebutton:hover { background-color: rgba(148,163,184,0.16); color: #F8FAFC; }"
+    ".bb-tabstrip { background-color: transparent; padding: 0px; }"
+    ".bb-findbar { background-color: #111B2E; padding: 5px 12px; border-bottom: 1px solid #1C2B47; }"
+    ".bb-find-entry { background-color: #0A1120; color: #F8FAFC; border: 1px solid #243656; border-radius: 999px; padding: 3px 12px; min-height: 28px; min-width: 240px; font-size: 13px; }"
+    ".bb-find-entry:focus { border-color: #3B82F6; }"
+    ".bb-find-count { color: #8FA3BF; font-size: 12px; margin: 0px 6px; }"
+    ".bb-audio-btn { background: transparent; border: none; box-shadow: none; padding: 1px 3px; min-width: 18px; min-height: 18px; border-radius: 999px; color: #60A5FA; }"
+    ".bb-audio-btn:hover { background-color: rgba(59,130,246,0.20); color: #FFFFFF; }"
+    ".bb-dl-active { color: #38BDF8; }"
+    ".bb-dl-row { padding: 6px 8px; border-radius: 8px; background-color: rgba(15,23,42,0.55); margin-bottom: 4px; }"
     ".bb-brand-badge { padding: 0px 6px 4px 4px; }"
     ".bb-tab { background-color: transparent; color: #8FA3BF; border: none; border-radius: 10px 10px 0px 0px; padding: 0px 4px 0px 6px; margin-right: 2px; min-height: 34px; }"
     ".bb-tab:hover { background-color: rgba(30,45,74,0.55); color: #E2E8F0; }"
@@ -263,7 +288,18 @@ static const char *BB_CSS_DARK =
 
 static const char *BB_CSS_LIGHT =
     "window.bb-window { background-color: #E4EDF8; color: #0F172A; }"
-    ".bb-tabstrip { background-color: #E4EDF8; padding: 6px 8px 0px 8px; }"
+    "headerbar.bb-headerbar { background-color: #E4EDF8; background-image: none; border-bottom: none; box-shadow: none; padding: 4px 6px 0px 8px; min-height: 38px; }"
+    "headerbar.bb-headerbar button.titlebutton { color: #475569; background: transparent; border: none; box-shadow: none; min-width: 26px; min-height: 26px; border-radius: 999px; }"
+    "headerbar.bb-headerbar button.titlebutton:hover { background-color: rgba(15,23,42,0.10); color: #0F172A; }"
+    ".bb-tabstrip { background-color: transparent; padding: 0px; }"
+    ".bb-findbar { background-color: #FFFFFF; padding: 5px 12px; border-bottom: 1px solid #E2E8F0; }"
+    ".bb-find-entry { background-color: #F1F5FA; color: #0F172A; border: 1px solid #CBD8EB; border-radius: 999px; padding: 3px 12px; min-height: 28px; min-width: 240px; font-size: 13px; }"
+    ".bb-find-entry:focus { background-color: #FFFFFF; border-color: #2563EB; }"
+    ".bb-find-count { color: #64748B; font-size: 12px; margin: 0px 6px; }"
+    ".bb-audio-btn { background: transparent; border: none; box-shadow: none; padding: 1px 3px; min-width: 18px; min-height: 18px; border-radius: 999px; color: #2563EB; }"
+    ".bb-audio-btn:hover { background-color: rgba(37,99,235,0.14); color: #1D4ED8; }"
+    ".bb-dl-active { color: #2563EB; }"
+    ".bb-dl-row { padding: 6px 8px; border-radius: 8px; background-color: #F1F5FA; margin-bottom: 4px; }"
     ".bb-brand-badge { padding: 0px 6px 4px 4px; }"
     ".bb-tab { background-color: transparent; color: #475569; border: none; border-radius: 10px 10px 0px 0px; padding: 0px 4px 0px 6px; margin-right: 2px; min-height: 34px; }"
     ".bb-tab:hover { background-color: rgba(255,255,255,0.55); color: #0F172A; }"
@@ -408,6 +444,111 @@ static void bb_apply_perf_profile(bool minimal, int32_t pct) {
     }
 }
 
+typedef struct {
+    GtkWidget *row;
+    GtkWidget *title_lbl;
+    GtkWidget *prog_bar;
+    GtkWidget *open_btn;
+    char      *dest_uri;
+} BBDownloadUI;
+
+static void on_dl_open_clicked(GtkButton *btn, gpointer d) {
+    (void)btn;
+    const char *uri = (const char *)d;
+    if (uri && uri[0] && g_host.window) {
+        gtk_show_uri_on_window(GTK_WINDOW(g_host.window), uri, GDK_CURRENT_TIME, NULL);
+    }
+}
+
+static gboolean on_dl_decide_destination(WebKitDownload *dl, const gchar *suggested, gpointer d) {
+    BBDownloadUI *ui = (BBDownloadUI *)d;
+    const char *home = getenv("HOME");
+    char dl_dir[384];
+    snprintf(dl_dir, sizeof(dl_dir), "%s/Downloads", (home && home[0]) ? home : "/tmp");
+    g_mkdir_with_parents(dl_dir, 0755);
+
+    const char *fname = (suggested && suggested[0]) ? suggested : "download.bin";
+    char full_path[512];
+    snprintf(full_path, sizeof(full_path), "%s/%s", dl_dir, fname);
+    if (access(full_path, F_OK) == 0) {
+        snprintf(full_path, sizeof(full_path), "%s/%lld-%s", dl_dir, (long long)g_get_real_time() / 1000, fname);
+    }
+    char *uri = g_filename_to_uri(full_path, NULL, NULL);
+    if (uri) {
+        webkit_download_set_destination(dl, uri);
+        if (ui) {
+            free(ui->dest_uri);
+            ui->dest_uri = strdup(uri);
+            gtk_label_set_text(GTK_LABEL(ui->title_lbl), fname);
+        }
+        g_free(uri);
+    }
+    return TRUE;
+}
+
+static void on_dl_progress(WebKitDownload *dl, GParamSpec *pspec, gpointer d) {
+    (void)pspec;
+    BBDownloadUI *ui = (BBDownloadUI *)d;
+    if (!ui) return;
+    double p = webkit_download_get_estimated_progress(dl);
+    gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(ui->prog_bar), p);
+}
+
+static void on_dl_finished(WebKitDownload *dl, gpointer d) {
+    (void)dl;
+    BBDownloadUI *ui = (BBDownloadUI *)d;
+    if (!ui) return;
+    gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(ui->prog_bar), 1.0);
+    gtk_widget_set_sensitive(ui->open_btn, TRUE);
+    if (ui->dest_uri) {
+        g_signal_connect_data(
+            ui->open_btn, "clicked",
+            G_CALLBACK(on_dl_open_clicked),
+            strdup(ui->dest_uri),
+            (GClosureNotify)free,
+            0
+        );
+    }
+    if (g_host.dl_btn) {
+        gtk_style_context_remove_class(gtk_widget_get_style_context(g_host.dl_btn), "bb-dl-active");
+    }
+}
+
+static void on_context_download_started(WebKitWebContext *ctx, WebKitDownload *dl, gpointer d) {
+    (void)ctx; (void)d;
+    if (!g_host.dl_list_box) return;
+    if (g_host.dl_empty_lbl) gtk_widget_hide(g_host.dl_empty_lbl);
+    if (g_host.dl_btn) {
+        gtk_style_context_add_class(gtk_widget_get_style_context(g_host.dl_btn), "bb-dl-active");
+    }
+
+    BBDownloadUI *ui = (BBDownloadUI *)calloc(1, sizeof(BBDownloadUI));
+    ui->row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_style_context_add_class(gtk_widget_get_style_context(ui->row), "bb-dl-row");
+
+    GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    ui->title_lbl = gtk_label_new("Downloading...");
+    gtk_label_set_xalign(GTK_LABEL(ui->title_lbl), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(ui->title_lbl), PANGO_ELLIPSIZE_END);
+    ui->open_btn = gtk_button_new_with_label("Open");
+    gtk_widget_set_sensitive(ui->open_btn, FALSE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(ui->open_btn), "bb-menu-item");
+    gtk_box_pack_start(GTK_BOX(top), ui->title_lbl, TRUE, TRUE, 0);
+    gtk_box_pack_end(GTK_BOX(top), ui->open_btn, FALSE, FALSE, 0);
+
+    ui->prog_bar = gtk_progress_bar_new();
+    gtk_style_context_add_class(gtk_widget_get_style_context(ui->prog_bar), "bb-progress");
+    gtk_box_pack_start(GTK_BOX(ui->row), top, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(ui->row), ui->prog_bar, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(g_host.dl_list_box), ui->row, FALSE, FALSE, 0);
+    gtk_box_reorder_child(GTK_BOX(g_host.dl_list_box), ui->row, 0);
+    gtk_widget_show_all(ui->row);
+
+    g_signal_connect(dl, "decide-destination", G_CALLBACK(on_dl_decide_destination), ui);
+    g_signal_connect(dl, "notify::estimated-progress", G_CALLBACK(on_dl_progress), ui);
+    g_signal_connect(dl, "finished", G_CALLBACK(on_dl_finished), ui);
+}
+
 static WebKitWebContext *bb_get_container_context(int32_t container, bool is_private) {
     if (container < 0 || container >= BB_CONTAINERS) container = 0;
     if (is_private) container = 4;
@@ -447,6 +588,14 @@ static WebKitWebContext *bb_get_container_context(int32_t container, bool is_pri
         g_host.minimal_mode ? WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER : WEBKIT_CACHE_MODEL_WEB_BROWSER
     );
     webkit_web_context_set_process_model(ctx, WEBKIT_PROCESS_MODEL_MULTIPLE_SECONDARY_PROCESSES);
+    if (container != 4) {
+        char fav_dir[512];
+        const char *base = (g_host.profile_dir && g_host.profile_dir[0]) ? g_host.profile_dir : "/tmp/blueblood_wk";
+        snprintf(fav_dir, sizeof(fav_dir), "%s/webkit/favicons", base);
+        g_mkdir_with_parents(fav_dir, 0700);
+        webkit_web_context_set_favicon_database_directory(ctx, fav_dir);
+    }
+    g_signal_connect(ctx, "download-started", G_CALLBACK(on_context_download_started), NULL);
 
     g_host.contexts[container] = ctx;
     return ctx;
@@ -596,6 +745,178 @@ static void on_load_changed(WebKitWebView *wv, WebKitLoadEvent ev, gpointer user
     }
 }
 
+static void on_favicon_changed(WebKitWebView *wv, GParamSpec *pspec, gpointer user_data) {
+    (void)pspec;
+    uint64_t tab_id = (uint64_t)(uintptr_t)user_data;
+    BBTabSlot *slot = bb_find_tab(tab_id);
+    if (!slot || !slot->tab_favicon) return;
+    cairo_surface_t *surf = webkit_web_view_get_favicon(wv);
+    if (!surf) {
+        gtk_widget_hide(slot->tab_favicon);
+        gtk_widget_show(slot->tab_dot);
+        return;
+    }
+    int w = cairo_image_surface_get_width(surf);
+    int h = cairo_image_surface_get_height(surf);
+    if (w <= 0 || h <= 0) return;
+    GdkPixbuf *pb = gdk_pixbuf_get_from_surface(surf, 0, 0, w, h);
+    if (pb) {
+        GdkPixbuf *scaled = gdk_pixbuf_scale_simple(pb, 15, 15, GDK_INTERP_BILINEAR);
+        g_object_unref(pb);
+        if (scaled) {
+            gtk_image_set_from_pixbuf(GTK_IMAGE(slot->tab_favicon), scaled);
+            g_object_unref(scaled);
+            gtk_widget_hide(slot->tab_dot);
+            gtk_widget_show(slot->tab_favicon);
+        }
+    }
+}
+
+static void on_audio_changed(WebKitWebView *wv, GParamSpec *pspec, gpointer user_data) {
+    (void)pspec;
+    uint64_t tab_id = (uint64_t)(uintptr_t)user_data;
+    BBTabSlot *slot = bb_find_tab(tab_id);
+    if (!slot || !slot->audio_btn) return;
+    gboolean playing = webkit_web_view_is_playing_audio(wv);
+    if (playing || slot->is_muted) {
+        gtk_widget_show(slot->audio_btn);
+    } else {
+        gtk_widget_hide(slot->audio_btn);
+    }
+}
+
+static void on_audio_mute_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    uint64_t tab_id = (uint64_t)(uintptr_t)user_data;
+    BBTabSlot *slot = bb_find_tab(tab_id);
+    if (!slot || !slot->webview) return;
+    slot->is_muted = !slot->is_muted;
+    webkit_web_view_set_is_muted(WEBKIT_WEB_VIEW(slot->webview), slot->is_muted ? TRUE : FALSE);
+    gtk_image_set_from_icon_name(
+        GTK_IMAGE(slot->audio_icon),
+        slot->is_muted ? "audio-volume-muted-symbolic" : "audio-volume-high-symbolic",
+        GTK_ICON_SIZE_MENU
+    );
+    if (!slot->is_muted && !webkit_web_view_is_playing_audio(WEBKIT_WEB_VIEW(slot->webview))) {
+        gtk_widget_hide(slot->audio_btn);
+    }
+}
+
+static gboolean on_tab_button_press(GtkWidget *w, GdkEventButton *ev, gpointer user_data) {
+    (void)w;
+    if (ev->type == GDK_BUTTON_PRESS && ev->button == 2) {
+        uint64_t tab_id = (uint64_t)(uintptr_t)user_data;
+        bb_push_event(BB_EV_CLOSE_TAB, tab_id, 0, NULL);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static WebKitFindController *bb_active_find_ctrl(void) {
+    BBTabSlot *slot = bb_find_tab(g_host.active_tab_id);
+    if (!slot || !slot->webview) return NULL;
+    return webkit_web_view_get_find_controller(WEBKIT_WEB_VIEW(slot->webview));
+}
+
+static void on_find_counted(WebKitFindController *fc, guint count, gpointer d) {
+    (void)fc; (void)d;
+    if (!g_host.find_count_lbl) return;
+    char buf[48];
+    if (count == G_MAXUINT) {
+        snprintf(buf, sizeof(buf), "100+ matches");
+    } else if (count == 0) {
+        snprintf(buf, sizeof(buf), "No matches");
+    } else {
+        snprintf(buf, sizeof(buf), "%u match%s", count, count == 1 ? "" : "es");
+    }
+    gtk_label_set_text(GTK_LABEL(g_host.find_count_lbl), buf);
+}
+
+static void on_find_changed(GtkSearchEntry *entry, gpointer d) {
+    (void)d;
+    WebKitFindController *fc = bb_active_find_ctrl();
+    if (!fc) return;
+    const char *q = gtk_entry_get_text(GTK_ENTRY(entry));
+    if (!q || !q[0]) {
+        webkit_find_controller_search_finish(fc);
+        if (g_host.find_count_lbl) gtk_label_set_text(GTK_LABEL(g_host.find_count_lbl), "");
+        return;
+    }
+    guint32 opts = WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE | WEBKIT_FIND_OPTIONS_WRAP_AROUND;
+    webkit_find_controller_count_matches(fc, q, opts, 100);
+    webkit_find_controller_search(fc, q, opts, 100);
+}
+
+static void on_find_next(GtkWidget *w, gpointer d) {
+    (void)w; (void)d;
+    WebKitFindController *fc = bb_active_find_ctrl();
+    if (fc) webkit_find_controller_search_next(fc);
+}
+
+static void on_find_prev(GtkWidget *w, gpointer d) {
+    (void)w; (void)d;
+    WebKitFindController *fc = bb_active_find_ctrl();
+    if (fc) webkit_find_controller_search_previous(fc);
+}
+
+static void bb_close_find_bar(void) {
+    if (!g_host.find_bar) return;
+    gtk_widget_hide(g_host.find_bar);
+    WebKitFindController *fc = bb_active_find_ctrl();
+    if (fc) webkit_find_controller_search_finish(fc);
+}
+
+static void on_find_close_btn(GtkButton *btn, gpointer d) {
+    (void)btn; (void)d;
+    bb_close_find_bar();
+}
+
+static void bb_open_find_bar(void) {
+    if (!g_host.find_bar) return;
+    gtk_widget_show_all(g_host.find_bar);
+    gtk_widget_grab_focus(g_host.find_entry);
+    gtk_editable_select_region(GTK_EDITABLE(g_host.find_entry), 0, -1);
+}
+
+static gboolean on_ac_match_selected(GtkEntryCompletion *comp, GtkTreeModel *model, GtkTreeIter *iter, gpointer d) {
+    (void)comp; (void)d;
+    gchar *url = NULL;
+    gtk_tree_model_get(model, iter, 1, &url, -1);
+    if (url && url[0]) {
+        gtk_entry_set_text(GTK_ENTRY(g_host.omnibox), url);
+        bb_push_event(BB_EV_OMNIBOX_SUBMIT, g_host.active_tab_id, 0, url);
+        g_free(url);
+        return TRUE;
+    }
+    g_free(url);
+    return FALSE;
+}
+
+static gboolean on_ac_match_func(GtkEntryCompletion *comp, const gchar *key, GtkTreeIter *iter, gpointer d) {
+    (void)d;
+    if (!key || !key[0]) return FALSE;
+    GtkTreeModel *model = gtk_entry_completion_get_model(comp);
+    gchar *disp = NULL;
+    gchar *url = NULL;
+    gtk_tree_model_get(model, iter, 0, &disp, 1, &url, -1);
+    gboolean ok = FALSE;
+    gchar *k_low = g_utf8_strdown(key, -1);
+    if (disp) {
+        gchar *d_low = g_utf8_strdown(disp, -1);
+        if (strstr(d_low, k_low)) ok = TRUE;
+        g_free(d_low);
+    }
+    if (!ok && url) {
+        gchar *u_low = g_utf8_strdown(url, -1);
+        if (strstr(u_low, k_low)) ok = TRUE;
+        g_free(u_low);
+    }
+    g_free(k_low);
+    g_free(disp);
+    g_free(url);
+    return ok;
+}
+
 static GtkWidget *bb_build_webview(BBTabSlot *slot) {
     WebKitWebContext *ctx = bb_get_container_context(slot->container, slot->is_private);
     WebKitUserContentManager *ucm = webkit_user_content_manager_new();
@@ -630,8 +951,14 @@ static GtkWidget *bb_build_webview(BBTabSlot *slot) {
     g_signal_connect(wv, "load-changed", G_CALLBACK(on_load_changed), (gpointer)(uintptr_t)slot->id);
     g_signal_connect(wv, "notify::uri", G_CALLBACK(on_uri_changed), (gpointer)(uintptr_t)slot->id);
     g_signal_connect(wv, "notify::title", G_CALLBACK(on_title_changed), (gpointer)(uintptr_t)slot->id);
+    g_signal_connect(wv, "notify::favicon", G_CALLBACK(on_favicon_changed), (gpointer)(uintptr_t)slot->id);
+    g_signal_connect(wv, "notify::is-playing-audio", G_CALLBACK(on_audio_changed), (gpointer)(uintptr_t)slot->id);
     g_signal_connect(wv, "notify::estimated-load-progress", G_CALLBACK(on_load_progress), (gpointer)(uintptr_t)slot->id);
     g_signal_connect(wv, "create", G_CALLBACK(on_create_webview), (gpointer)(uintptr_t)slot->id);
+    WebKitFindController *fc = webkit_web_view_get_find_controller(WEBKIT_WEB_VIEW(wv));
+    if (fc) {
+        g_signal_connect(fc, "counted-matches", G_CALLBACK(on_find_counted), NULL);
+    }
 
     gtk_widget_set_hexpand(wv, TRUE);
     gtk_widget_set_vexpand(wv, TRUE);
@@ -721,6 +1048,32 @@ static gboolean on_window_key_press(GtkWidget *w, GdkEventKey *ev, gpointer d) {
     if (ctrl && !shift && (ev->keyval == GDK_KEY_w || ev->keyval == GDK_KEY_W)) {
         bb_push_event(BB_EV_CLOSE_TAB, g_host.active_tab_id, 0, NULL);
         return TRUE;
+    }
+    if (ctrl && !shift && (ev->keyval == GDK_KEY_f || ev->keyval == GDK_KEY_F)) {
+        bb_open_find_bar();
+        return TRUE;
+    }
+    if (ev->keyval == GDK_KEY_Escape && g_host.find_bar && gtk_widget_get_visible(g_host.find_bar)) {
+        bb_close_find_bar();
+        return TRUE;
+    }
+    if (ctrl && (ev->keyval == GDK_KEY_Tab || ev->keyval == GDK_KEY_ISO_Left_Tab)) {
+        if (g_host.tab_count > 1) {
+            int cur = 0;
+            for (int i = 0; i < g_host.tab_count; i++) {
+                if (g_host.tabs[i].id == g_host.active_tab_id) { cur = i; break; }
+            }
+            int next = shift ? ((cur + g_host.tab_count - 1) % g_host.tab_count) : ((cur + 1) % g_host.tab_count);
+            bb_push_event(BB_EV_SWITCH_TAB, g_host.tabs[next].id, 0, NULL);
+        }
+        return TRUE;
+    }
+    if (ctrl && !shift && ev->keyval >= GDK_KEY_1 && ev->keyval <= GDK_KEY_9) {
+        int idx = (int)(ev->keyval - GDK_KEY_1);
+        if (idx >= 0 && idx < g_host.tab_count) {
+            bb_push_event(BB_EV_SWITCH_TAB, g_host.tabs[idx].id, 0, NULL);
+            return TRUE;
+        }
     }
     if (ctrl && !shift && (ev->keyval == GDK_KEY_r || ev->keyval == GDK_KEY_R)) {
         bb_push_event(BB_EV_RELOAD, g_host.active_tab_id, 0, NULL);
@@ -977,16 +1330,23 @@ int32_t bb_wk_init(
     g_host.root_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_container_add(GTK_CONTAINER(g_host.window), g_host.root_vbox);
 
-    /* 1. Top Warm Blue Tab Strip — BBB crest + connected tabs + '+' right next to last tab */
+    /* 1. Merged CSD HeaderBar — BBB crest + connected tabs + '+' + native min/max/close on ONE top bar */
+    g_host.header_bar = gtk_header_bar_new();
+    gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(g_host.header_bar), TRUE);
+    gtk_header_bar_set_decoration_layout(GTK_HEADER_BAR(g_host.header_bar), ":minimize,maximize,close");
+    gtk_header_bar_set_has_subtitle(GTK_HEADER_BAR(g_host.header_bar), FALSE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.header_bar), "bb-headerbar");
+
     g_host.tab_strip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
     gtk_style_context_add_class(gtk_widget_get_style_context(g_host.tab_strip), "bb-tabstrip");
+    gtk_widget_set_hexpand(g_host.tab_strip, TRUE);
 
     GdkPixbuf *logo_pb = bb_make_logo_pixbuf(22);
     if (logo_pb) {
         GtkWidget *logo_img = gtk_image_new_from_pixbuf(logo_pb);
         g_object_unref(logo_pb);
         gtk_style_context_add_class(gtk_widget_get_style_context(logo_img), "bb-brand-badge");
-        gtk_widget_set_tooltip_text(logo_img, "BlueBlood Browser v0.04");
+        gtk_widget_set_tooltip_text(logo_img, "BlueBlood Browser v0.05");
         gtk_box_pack_start(GTK_BOX(g_host.tab_strip), logo_img, FALSE, FALSE, 2);
     }
 
@@ -994,7 +1354,6 @@ int32_t bb_wk_init(
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(tab_scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
     gtk_widget_set_hexpand(tab_scroll, TRUE);
 
-    /* Wrapper puts tab_list_box and '+' button side-by-side so '+' ALWAYS sits right beside the last tab */
     GtkWidget *tab_track = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     g_host.tab_list_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
     gtk_box_pack_start(GTK_BOX(tab_track), g_host.tab_list_box, FALSE, FALSE, 0);
@@ -1008,7 +1367,8 @@ int32_t bb_wk_init(
 
     gtk_container_add(GTK_CONTAINER(tab_scroll), tab_track);
     gtk_box_pack_start(GTK_BOX(g_host.tab_strip), tab_scroll, TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(g_host.root_vbox), g_host.tab_strip, FALSE, FALSE, 0);
+    gtk_header_bar_set_custom_title(GTK_HEADER_BAR(g_host.header_bar), g_host.tab_strip);
+    gtk_window_set_titlebar(GTK_WINDOW(g_host.window), g_host.header_bar);
 
     /* 2. Minimal Navigation Bar + Unified Capsule Omnibox + Shields Icon + Menu Popover */
     g_host.nav_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
@@ -1038,6 +1398,17 @@ int32_t bb_wk_init(
     gtk_style_context_add_class(gtk_widget_get_style_context(g_host.omnibox), "bb-omnibox");
     gtk_entry_set_placeholder_text(GTK_ENTRY(g_host.omnibox), "Search Google or type a URL");
     g_signal_connect(g_host.omnibox, "activate", G_CALLBACK(on_omnibox_activate), NULL);
+
+    /* Native Omnibox Autocomplete Dropdown (populated from Blood SQLite History & Bookmarks) */
+    g_host.ac_store = gtk_list_store_new(2, G_TYPE_STRING, G_TYPE_STRING);
+    g_host.ac_comp = gtk_entry_completion_new();
+    gtk_entry_completion_set_model(g_host.ac_comp, GTK_TREE_MODEL(g_host.ac_store));
+    gtk_entry_completion_set_text_column(g_host.ac_comp, 0);
+    gtk_entry_completion_set_minimum_key_length(g_host.ac_comp, 1);
+    gtk_entry_completion_set_match_func(g_host.ac_comp, on_ac_match_func, NULL, NULL);
+    g_signal_connect(g_host.ac_comp, "match-selected", G_CALLBACK(on_ac_match_selected), NULL);
+    gtk_entry_set_completion(GTK_ENTRY(g_host.omnibox), g_host.ac_comp);
+
     gtk_box_pack_start(GTK_BOX(omni_wrap), g_host.omnibox, TRUE, TRUE, 0);
 
     g_host.star_btn = gtk_button_new();
@@ -1064,6 +1435,23 @@ int32_t bb_wk_init(
     g_host.agent_btn = bb_icon_button("utilities-terminal-symbolic", "Agent Mode (Ctrl+Shift+A) — Clean Markdown, Links & YouTube Transcript");
     g_signal_connect(g_host.agent_btn, "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)BB_EV_TOGGLE_AGENT);
     gtk_box_pack_start(GTK_BOX(g_host.nav_bar), g_host.agent_btn, FALSE, FALSE, 0);
+
+    /* Downloads Popover Button */
+    g_host.dl_btn = gtk_menu_button_new();
+    gtk_button_set_relief(GTK_BUTTON(g_host.dl_btn), GTK_RELIEF_NONE);
+    gtk_container_add(GTK_CONTAINER(g_host.dl_btn), gtk_image_new_from_icon_name("folder-download-symbolic", GTK_ICON_SIZE_MENU));
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.dl_btn), "bb-icon-btn");
+    gtk_widget_set_tooltip_text(g_host.dl_btn, "Downloads (~/Downloads)");
+    g_host.dl_popover = gtk_popover_new(g_host.dl_btn);
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.dl_popover), "bb-popover");
+    g_host.dl_list_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_widget_set_size_request(g_host.dl_list_box, 260, -1);
+    g_host.dl_empty_lbl = gtk_label_new("No downloads yet (saves to ~/Downloads)");
+    gtk_box_pack_start(GTK_BOX(g_host.dl_list_box), g_host.dl_empty_lbl, FALSE, FALSE, 6);
+    gtk_widget_show_all(g_host.dl_list_box);
+    gtk_container_add(GTK_CONTAINER(g_host.dl_popover), g_host.dl_list_box);
+    gtk_menu_button_set_popover(GTK_MENU_BUTTON(g_host.dl_btn), g_host.dl_popover);
+    gtk_box_pack_start(GTK_BOX(g_host.nav_bar), g_host.dl_btn, FALSE, FALSE, 0);
 
     g_host.shields_btn = bb_icon_button("security-high-symbolic", "BlueBlood Shields: ON (Ad & Tracker Blocker)");
     gtk_style_context_add_class(gtk_widget_get_style_context(g_host.shields_btn), "bb-shields-on");
@@ -1135,6 +1523,29 @@ int32_t bb_wk_init(
     gtk_style_context_add_class(gtk_widget_get_style_context(g_host.bm_bar), "bb-bmbar");
     gtk_box_pack_start(GTK_BOX(g_host.root_vbox), g_host.bm_bar, FALSE, FALSE, 0);
 
+    /* 3b. Native Ctrl+F Find-in-Page Bar (hidden until Ctrl+F) */
+    g_host.find_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.find_bar), "bb-findbar");
+    g_host.find_entry = gtk_search_entry_new();
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.find_entry), "bb-find-entry");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(g_host.find_entry), "Find in page...");
+    g_signal_connect(g_host.find_entry, "search-changed", G_CALLBACK(on_find_changed), NULL);
+    g_signal_connect(g_host.find_entry, "activate", G_CALLBACK(on_find_next), NULL);
+    g_host.find_count_lbl = gtk_label_new("");
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.find_count_lbl), "bb-find-count");
+    GtkWidget *f_prev = bb_icon_button("go-up-symbolic", "Previous match");
+    GtkWidget *f_next = bb_icon_button("go-down-symbolic", "Next match");
+    GtkWidget *f_close = bb_icon_button("window-close-symbolic", "Close (Esc)");
+    g_signal_connect(f_prev, "clicked", G_CALLBACK(on_find_prev), NULL);
+    g_signal_connect(f_next, "clicked", G_CALLBACK(on_find_next), NULL);
+    g_signal_connect(f_close, "clicked", G_CALLBACK(on_find_close_btn), NULL);
+    gtk_box_pack_start(GTK_BOX(g_host.find_bar), g_host.find_entry, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(g_host.find_bar), g_host.find_count_lbl, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(g_host.find_bar), f_prev, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(g_host.find_bar), f_next, FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(g_host.find_bar), f_close, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(g_host.root_vbox), g_host.find_bar, FALSE, FALSE, 0);
+
     /* 4. Thin Warm Sapphire Loading Bar */
     g_host.progress_bar = gtk_progress_bar_new();
     gtk_style_context_add_class(gtk_widget_get_style_context(g_host.progress_bar), "bb-progress");
@@ -1149,6 +1560,7 @@ int32_t bb_wk_init(
 
     gtk_widget_show_all(g_host.window);
     gtk_widget_hide(g_host.progress_bar);
+    gtk_widget_hide(g_host.find_bar);
 
     bb_apply_perf_profile(g_host.minimal_mode, g_host.ram_budget_pct);
     bb_start_ipc_listener();
@@ -1174,17 +1586,28 @@ int32_t bb_wk_create_tab(uint64_t tab_id, int32_t container, bool is_private) {
 
     slot->tab_btn = gtk_button_new();
     gtk_style_context_add_class(gtk_widget_get_style_context(slot->tab_btn), "bb-tab-btn");
-    GtkWidget *btn_inner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
+    GtkWidget *btn_inner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     slot->tab_dot = gtk_label_new("●");
     gtk_style_context_add_class(gtk_widget_get_style_context(slot->tab_dot), "bb-dot");
     gtk_style_context_add_class(gtk_widget_get_style_context(slot->tab_dot), bb_container_class(container));
+    slot->tab_favicon = gtk_image_new();
     slot->tab_label = gtk_label_new("New Tab");
     gtk_label_set_max_width_chars(GTK_LABEL(slot->tab_label), 22);
     gtk_label_set_ellipsize(GTK_LABEL(slot->tab_label), PANGO_ELLIPSIZE_END);
     gtk_box_pack_start(GTK_BOX(btn_inner), slot->tab_dot, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(btn_inner), slot->tab_favicon, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(btn_inner), slot->tab_label, TRUE, TRUE, 0);
     gtk_container_add(GTK_CONTAINER(slot->tab_btn), btn_inner);
     g_signal_connect(slot->tab_btn, "clicked", G_CALLBACK(on_tab_clicked), (gpointer)(uintptr_t)tab_id);
+    g_signal_connect(slot->tab_btn, "button-press-event", G_CALLBACK(on_tab_button_press), (gpointer)(uintptr_t)tab_id);
+
+    slot->audio_btn = gtk_button_new();
+    gtk_button_set_relief(GTK_BUTTON(slot->audio_btn), GTK_RELIEF_NONE);
+    slot->audio_icon = gtk_image_new_from_icon_name("audio-volume-high-symbolic", GTK_ICON_SIZE_MENU);
+    gtk_container_add(GTK_CONTAINER(slot->audio_btn), slot->audio_icon);
+    gtk_style_context_add_class(gtk_widget_get_style_context(slot->audio_btn), "bb-audio-btn");
+    gtk_widget_set_tooltip_text(slot->audio_btn, "Mute / Unmute Tab");
+    g_signal_connect(slot->audio_btn, "clicked", G_CALLBACK(on_audio_mute_clicked), (gpointer)(uintptr_t)tab_id);
 
     slot->close_btn = gtk_button_new_from_icon_name("window-close-symbolic", GTK_ICON_SIZE_MENU);
     gtk_button_set_relief(GTK_BUTTON(slot->close_btn), GTK_RELIEF_NONE);
@@ -1192,9 +1615,12 @@ int32_t bb_wk_create_tab(uint64_t tab_id, int32_t container, bool is_private) {
     g_signal_connect(slot->close_btn, "clicked", G_CALLBACK(on_tab_close_clicked), (gpointer)(uintptr_t)tab_id);
 
     gtk_box_pack_start(GTK_BOX(slot->tab_box), slot->tab_btn, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(slot->tab_box), slot->audio_btn, FALSE, FALSE, 0);
     gtk_box_pack_end(GTK_BOX(slot->tab_box), slot->close_btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(g_host.tab_list_box), slot->tab_box, FALSE, FALSE, 0);
     gtk_widget_show_all(slot->tab_box);
+    gtk_widget_hide(slot->tab_favicon);
+    gtk_widget_hide(slot->audio_btn);
 
     /* WebKitWebView page container inside GtkStack */
     slot->page_holder = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -1460,6 +1886,41 @@ int32_t bb_wk_set_bookmarks(const uint8_t *tsv_ptr, size_t tsv_len) {
     }
     free(tsv);
     gtk_widget_show_all(g_host.bm_bar);
+    return 0;
+}
+
+int32_t bb_wk_set_autocomplete(const uint8_t *tsv_ptr, size_t tsv_len) {
+    if (!g_host.initialized || !g_host.ac_store) return -1;
+    gtk_list_store_clear(g_host.ac_store);
+    char *tsv = bb_dup_slice(tsv_ptr, tsv_len);
+    if (!tsv) return -1;
+
+    char *line = tsv;
+    int count = 0;
+    while (line && *line && count < 80) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = '\0';
+        char *tab = strchr(line, '\t');
+        if (tab) {
+            *tab = '\0';
+            const char *title = line;
+            const char *url = tab + 1;
+            if (url[0]) {
+                char disp[256];
+                if (title[0]) {
+                    snprintf(disp, sizeof(disp), "%s  —  %s", title, url);
+                } else {
+                    snprintf(disp, sizeof(disp), "%s", url);
+                }
+                GtkTreeIter iter;
+                gtk_list_store_append(g_host.ac_store, &iter);
+                gtk_list_store_set(g_host.ac_store, &iter, 0, disp, 1, url, -1);
+                count++;
+            }
+        }
+        line = nl ? (nl + 1) : NULL;
+    }
+    free(tsv);
     return 0;
 }
 

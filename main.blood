@@ -2,7 +2,7 @@ namespace blue_blood
 
 /// Diagnostic banner used by `--version` and `--smoke` CLI verification.
 pub fn banner() -> str {
-    "BlueBlood v0.04 (Minimal & Full Hybrid | Google Default | Warm Blue & BBB | OpenSSL 3 | Zero-GC)\n"
+    "BlueBlood v0.05 (CSD Tabs | Favicons | Ctrl+F | Autocomplete | Downloads | Min/Max + Agent MCP)\n"
 }
 
 priv fn run_cli_help() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {

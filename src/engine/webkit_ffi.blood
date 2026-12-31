@@ -40,6 +40,7 @@ pub extern service WebKitHost {
     ) -> i32 = "bb_wk_set_chrome"
 
     fn set_bookmarks(tsv: [u8]) -> i32 = "bb_wk_set_bookmarks"
+    fn set_autocomplete(tsv: [u8]) -> i32 = "bb_wk_set_autocomplete"
     fn apply_shields_json(json_rules: [u8], enabled: bool) -> i32 = "bb_wk_apply_shields_json"
     fn nav_cmd(tab_id: u64, cmd: i32) -> i32 = "bb_wk_nav_cmd"
     fn set_zoom(tab_id: u64, zoom_pct: i32) -> i32 = "bb_wk_set_zoom"

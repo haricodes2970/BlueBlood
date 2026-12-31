@@ -101,6 +101,39 @@ priv fn hex_val(b: u8) -> i32 {
     }
 }
 
+/// Build newline-delimited `title\turl` autocomplete entries from bookmarks, history, and core sites.
+pub fn build_autocomplete_tsv(s: blue_blood.shell.BrowserState) -> str {
+    let buf = std.bytes.Bytes.with_capacity(2048)
+    for bm in s.bookmarks {
+        if !bm.url.is_empty() {
+            buf.push_bytes(bm.title)
+            buf.push_byte('\t')
+            buf.push_bytes(bm.url)
+            buf.push_byte('\n')
+        }
+    }
+    for h in s.persistent_history {
+        if !h.url.is_empty() {
+            buf.push_bytes(h.title)
+            buf.push_byte('\t')
+            buf.push_bytes(h.url)
+            buf.push_byte('\n')
+        }
+    }
+    buf.push_bytes("YouTube\thttps://www.youtube.com\n")
+    buf.push_bytes("Google\thttps://www.google.com\n")
+    buf.push_bytes("GitHub\thttps://github.com\n")
+    buf.push_bytes("Wikipedia\thttps://en.wikipedia.org\n")
+    buf.push_bytes("DuckDuckGo\thttps://duckduckgo.com\n")
+    buf.to_str() ?? ""
+}
+
+priv fn sync_autocomplete(s: blue_blood.shell.BrowserState) needs { blue_blood.engine.webkit_ffi.WebKitHost } {
+    let tsv = build_autocomplete_tsv(s)
+    let bytes: [u8] = tsv
+    let _ = blue_blood.engine.webkit_ffi.WebKitHost.set_autocomplete(bytes)
+}
+
 priv fn sync_bookmarks_bar(s: blue_blood.shell.BrowserState) needs { blue_blood.engine.webkit_ffi.WebKitHost } {
     let buf = std.bytes.Bytes.with_capacity(512)
     for bm in s.bookmarks {
@@ -580,7 +613,7 @@ pub fn run_hybrid_window(
     std.sys.Clock,
     std.sys.Fs,
 } {
-    let title = "BlueBlood Browser v0.04"
+    let title = "BlueBlood Browser v0.05"
     let t_bytes: [u8] = title
     let p_bytes: [u8] = profile_dir
     let rc = blue_blood.engine.webkit_ffi.WebKitHost.init_host(
@@ -602,6 +635,7 @@ pub fn run_hybrid_window(
     let _ = blue_blood.engine.webkit_ffi.WebKitHost.apply_shields_json(fj_bytes, true)
 
     sync_bookmarks_bar(state)
+    sync_autocomplete(state)
 
     // Materialize initial or session-restored tabs in WebKitGTK.
     for i in 0..state.tabs.tabs.len() {
@@ -751,6 +785,7 @@ pub fn run_hybrid_window(
                     state.status_note = "Bookmarked $title"
                 }
                 sync_bookmarks_bar(state)
+                sync_autocomplete(state)
                 sync_chrome_and_omnibox(state)
             } else if ev_kind == EV_TOGGLE_SHIELDS {
                 handle_internal_action(mut state, "bb-action://toggle-shields")
@@ -791,6 +826,7 @@ pub fn run_hybrid_window(
                         let ttitle = state.tabs.tabs[tix].title.clone()
                         let c = state.tabs.tabs[tix].container
                         persist_hybrid_visit(mut state, c, ev_str, ttitle)
+                        sync_autocomplete(state)
                     }
                     if tix == state.tabs.active_index {
                         state.omnibox_text = state.tabs.active_url()

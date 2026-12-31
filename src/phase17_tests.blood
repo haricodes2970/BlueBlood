@@ -1,0 +1,25 @@
+namespace blue_blood.phase17_tests
+
+test "Phase 17: Omnibox autocomplete TSV includes bookmarks, SQLite history, and core sites" {
+    let s = blue_blood.shell.BrowserState.new()
+    s.persistent_history.push(blue_blood.storage.history.HistoryRecord {
+        url: "https://docs.fedoraproject.org"
+        title: "Fedora Docs"
+        visit_count: 3
+        last_visited_ms: 1000
+    })
+    let tsv = blue_blood.engine.webkit_host.build_autocomplete_tsv(s)
+    assert tsv.contains("Blood Lang\thttps://blood-lang.org")
+    assert tsv.contains("Fedora Docs\thttps://docs.fedoraproject.org")
+    assert tsv.contains("YouTube\thttps://www.youtube.com")
+}
+
+test "Phase 17: Shortcuts and About pages reflect v0.05 daily-driver upgrades" {
+    let s = blue_blood.shell.BrowserState.new()
+    let sc = blue_blood.engine.internal_html.render_internal_page(.Shortcuts, s)
+    assert sc.contains("Ctrl+F")
+    assert sc.contains("Ctrl+Shift+A")
+    assert sc.contains("Ctrl+Tab")
+    let ab = blue_blood.engine.internal_html.render_internal_page(.About, s)
+    assert ab.contains("v0.05")
+}
