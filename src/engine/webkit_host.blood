@@ -24,6 +24,7 @@ const EV_INTERNAL_ACTION: i32 = 20
 const EV_ZOOM_DELTA: i32 = 21
 const EV_REOPEN_CLOSED: i32 = 22
 const EV_DOWNLOAD_EVENT: i32 = 23
+const EV_TOGGLE_PERF: i32 = 24
 
 priv fn container_to_i32(c: blue_blood.tabs.ContainerKind) -> i32 {
     match c {
@@ -188,6 +189,9 @@ priv fn persist_hybrid_settings(mut s: blue_blood.shell.BrowserState) needs { st
             idle_preset: s.discarder.preset
             https_first: s.https_upgrader.enabled
             home_url: s.tabs.home_url.clone()
+            minimal_mode: s.minimal_mode
+            home_bg_url: s.home_bg_url.clone()
+            home_shortcuts: s.home_shortcuts.clone()
         }
         if (try blue_blood.storage.settings.save_app_settings(mut conn, cfg)) is .Err(_) {
             s.status_note = "Settings save warning"
@@ -327,6 +331,65 @@ priv fn sleep_background_tabs_hybrid(
     sync_chrome_and_omnibox(s)
 }
 
+priv fn toggle_perf_mode(
+    mut s: blue_blood.shell.BrowserState,
+) needs { blue_blood.engine.webkit_ffi.WebKitHost, std.sys.Fs } {
+    s.minimal_mode = !s.minimal_mode
+    s.discarder.preset = if s.minimal_mode { .OneMin } else { .FiveMin }
+    let _ = blue_blood.engine.webkit_ffi.WebKitHost.set_perf_mode(s.minimal_mode)
+    persist_hybrid_settings(mut s)
+    s.status_note = if s.minimal_mode {
+        "Minimal Mode (180MB cap, 1m Auto-Sleep)"
+    } else {
+        "Full Mode (600MB cap, Multi-Process)"
+    }
+    let idx = s.tabs.active_index
+    if idx < s.tabs.tabs.len() && (s.tabs.tabs[idx].kind is .Internal { .. }) {
+        load_tab_in_webkit(s, idx)
+    }
+    sync_chrome_and_omnibox(s)
+}
+
+priv fn add_home_shortcut_line(existing: str, title: str, url: str) -> str {
+    let base = if existing.trim().is_empty() {
+        blue_blood.engine.internal_html.default_home_shortcuts_raw()
+    } else {
+        existing.trim()
+    }
+    let clean_t = title.trim()
+    let clean_u = url.trim()
+    if clean_t.is_empty() || clean_u.is_empty() {
+        return base
+    }
+    let norm_u = if clean_u.starts_with("http://") || clean_u.starts_with("https://") || clean_u.starts_with("blood://") {
+        clean_u
+    } else {
+        "https://$clean_u"
+    }
+    "$base\n$clean_t|$norm_u"
+}
+
+priv fn remove_home_shortcut_url(existing: str, target_url: str) -> str {
+    let base = if existing.trim().is_empty() {
+        blue_blood.engine.internal_html.default_home_shortcuts_raw()
+    } else {
+        existing
+    }
+    let out = std.bytes.Bytes.with_capacity(base.len())
+    let count: u64 = 0
+    for line in base.lines() {
+        let clean = line.trim()
+        if !clean.is_empty() && !clean.ends_with("|$target_url") {
+            if count > 0 {
+                out.push_byte('\n')
+            }
+            out.push_bytes(clean)
+            count += 1
+        }
+    }
+    out.to_str() ?? ""
+}
+
 priv fn handle_internal_action(
     mut s: blue_blood.shell.BrowserState,
     uri: str,
@@ -339,6 +402,55 @@ priv fn handle_internal_action(
         let enc = uri[21..uri.len()].clone()
         let query = decode_percent_query(enc)
         navigate_active_hybrid(mut s, query)
+        return
+    }
+    if uri == "bb-action://toggle-perf" {
+        toggle_perf_mode(mut s)
+        return
+    }
+    if uri.starts_with("bb-action://add-shortcut?t=") {
+        let rest = uri[27..uri.len()].clone()
+        let amp: Option<u64> = loop (i: u64 = 0) {
+            if i + 2 >= rest.len() { break .None }
+            if rest.byte(i) == '&' && rest.byte(i + 1) == 'u' && rest.byte(i + 2) == '=' {
+                break .Some(i)
+            }
+            continue(i + 1)
+        }
+        if amp is .Some(p) {
+            let t = decode_percent_query(rest[0..p].clone())
+            let u = decode_percent_query(rest[(p + 3)..rest.len()].clone())
+            s.home_shortcuts = add_home_shortcut_line(s.home_shortcuts, t, u)
+            persist_hybrid_settings(mut s)
+            s.status_note = "Added homepage shortcut: $t"
+            load_tab_in_webkit(s, s.tabs.active_index)
+            sync_chrome_and_omnibox(s)
+        }
+        return
+    }
+    if uri.starts_with("bb-action://del-shortcut?u=") {
+        let u = decode_percent_query(uri[27..uri.len()].clone())
+        s.home_shortcuts = remove_home_shortcut_url(s.home_shortcuts, u)
+        persist_hybrid_settings(mut s)
+        s.status_note = "Removed homepage shortcut"
+        load_tab_in_webkit(s, s.tabs.active_index)
+        sync_chrome_and_omnibox(s)
+        return
+    }
+    if uri.starts_with("bb-action://set-bg?u=") {
+        s.home_bg_url = decode_percent_query(uri[21..uri.len()].clone())
+        persist_hybrid_settings(mut s)
+        s.status_note = "Updated homepage background"
+        load_tab_in_webkit(s, s.tabs.active_index)
+        sync_chrome_and_omnibox(s)
+        return
+    }
+    if uri == "bb-action://clear-bg" {
+        s.home_bg_url = ""
+        persist_hybrid_settings(mut s)
+        s.status_note = "Reset homepage background to Warm Blue"
+        load_tab_in_webkit(s, s.tabs.active_index)
+        sync_chrome_and_omnibox(s)
         return
     }
     if uri == "bb-action://toggle-theme" {
@@ -390,10 +502,10 @@ pub fn run_hybrid_window(
     std.sys.Clock,
     std.sys.Fs,
 } {
-    let title = "BlueBlood Browser v0.03"
+    let title = "BlueBlood Browser v0.04"
     let t_bytes: [u8] = title
     let p_bytes: [u8] = profile_dir
-    let rc = blue_blood.engine.webkit_ffi.WebKitHost.init_host(t_bytes, 1280, 820, state.dark_mode, p_bytes)
+    let rc = blue_blood.engine.webkit_ffi.WebKitHost.init_host(t_bytes, 1280, 820, state.dark_mode, state.minimal_mode, p_bytes)
     if rc != 0 {
         return 1
     }
@@ -558,6 +670,8 @@ pub fn run_hybrid_window(
                 handle_internal_action(mut state, "bb-action://toggle-shields")
             } else if ev_kind == EV_TOGGLE_THEME {
                 handle_internal_action(mut state, "bb-action://toggle-theme")
+            } else if ev_kind == EV_TOGGLE_PERF {
+                toggle_perf_mode(mut state)
             } else if ev_kind == EV_CYCLE_SEARCH {
                 handle_internal_action(mut state, "bb-action://cycle-search")
             } else if ev_kind == EV_SLEEP_BG {

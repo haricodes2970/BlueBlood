@@ -1,0 +1,41 @@
+namespace blue_blood.phase14_tests
+
+test "Phase 14: SQLite persists Minimal/Full mode, custom shortcuts, and homepage background across restart" {
+    provide { std.sys.MemFs() } {
+        let path = "/mem/phase14_settings.db"
+        {
+            let db = blue_blood.storage.db.open_and_migrate(path)?
+            defer db.close()
+            let cfg = blue_blood.storage.settings.AppSettings.defaults()
+            assert cfg.search_engine == .Google
+            assert cfg.minimal_mode
+            assert cfg.idle_preset == .OneMin
+
+            cfg.minimal_mode = false
+            cfg.home_bg_url = "file:///home/hari007/Pictures/sapphire.jpg"
+            cfg.home_shortcuts = "YouTube|https://www.youtube.com\nGmail|https://mail.google.com"
+            blue_blood.storage.settings.save_app_settings(mut db, cfg)?
+        }
+
+        let db2 = blue_blood.storage.db.open_and_migrate(path)?
+        defer db2.close()
+        let loaded = blue_blood.storage.settings.load_app_settings(mut db2)?
+        assert !loaded.minimal_mode
+        assert loaded.home_bg_url == "file:///home/hari007/Pictures/sapphire.jpg"
+        assert loaded.home_shortcuts.contains("Gmail|https://mail.google.com")
+    }
+}
+
+test "Phase 14: NewTab renders Minimal/Full toggle, custom shortcuts, and custom background safely" {
+    let s = blue_blood.shell.BrowserState.new()
+    s.minimal_mode = true
+    s.home_bg_url = "file:///tmp/bg.png"
+    s.home_shortcuts = "Gmail|https://mail.google.com\nYouTube|https://www.youtube.com"
+    let html = blue_blood.engine.internal_html.render_internal_page(.NewTab, s)
+    assert html.contains("Minimal")
+    assert html.contains("bb-action://toggle-perf")
+    assert html.contains("bb-action://add-shortcut")
+    assert html.contains("bb-action://set-bg")
+    assert html.contains("file:///tmp/bg.png")
+    assert html.contains("https://mail.google.com")
+}

@@ -43,7 +43,8 @@ enum {
     BB_EV_INTERNAL_ACTION = 20,
     BB_EV_ZOOM_DELTA      = 21,
     BB_EV_REOPEN_CLOSED   = 22,
-    BB_EV_DOWNLOAD_EVENT  = 23
+    BB_EV_DOWNLOAD_EVENT  = 23,
+    BB_EV_TOGGLE_PERF     = 24
 };
 
 #define BB_MAX_EVENTS 256
@@ -76,8 +77,10 @@ typedef struct {
     bool              initialized;
     bool              running;
     bool              dark_mode;
+    bool              minimal_mode;
     bool              shields_enabled;
     bool              updating_omnibox;
+    guint             heartbeat_id;
     char             *profile_dir;
     GtkWidget        *window;
     GtkCssProvider   *css_provider;
@@ -94,6 +97,7 @@ typedef struct {
     GtkWidget        *omnibox;
     GtkWidget        *star_btn;
     GtkWidget        *shields_btn;
+    GtkWidget        *mode_btn;
     GtkWidget        *search_btn;
     GtkWidget        *sleep_btn;
     GtkWidget        *theme_btn;
@@ -285,6 +289,42 @@ static void bb_apply_theme_css(bool dark) {
 
 /* ---------- WebKit Contexts (Container Isolation) ---------- */
 
+static void bb_apply_perf_profile(bool minimal) {
+    g_host.minimal_mode = minimal;
+    WebKitMemoryPressureSettings *mps = webkit_memory_pressure_settings_new();
+    if (minimal) {
+        webkit_memory_pressure_settings_set_memory_limit(mps, 180);
+        webkit_memory_pressure_settings_set_strict_threshold(mps, 0.70);
+        webkit_memory_pressure_settings_set_conservative_threshold(mps, 0.45);
+        webkit_memory_pressure_settings_set_poll_interval(mps, 5.0);
+    } else {
+        webkit_memory_pressure_settings_set_memory_limit(mps, 600);
+        webkit_memory_pressure_settings_set_strict_threshold(mps, 0.85);
+        webkit_memory_pressure_settings_set_conservative_threshold(mps, 0.65);
+        webkit_memory_pressure_settings_set_poll_interval(mps, 10.0);
+    }
+    webkit_website_data_manager_set_memory_pressure_settings(mps);
+    webkit_memory_pressure_settings_free(mps);
+
+    WebKitCacheModel cm = minimal
+        ? WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER
+        : WEBKIT_CACHE_MODEL_WEB_BROWSER;
+    for (int i = 0; i < BB_CONTAINERS; i++) {
+        if (g_host.contexts[i]) {
+            webkit_web_context_set_cache_model(g_host.contexts[i], cm);
+        }
+    }
+    if (g_host.mode_btn) {
+        gtk_button_set_label(GTK_BUTTON(g_host.mode_btn), minimal ? "Minimal" : "Full");
+        gtk_widget_set_tooltip_text(
+            g_host.mode_btn,
+            minimal
+                ? "Minimal Mode (Low-RAM 180MB cap, 1m Auto-Sleep) — click for Full Mode"
+                : "Full Mode (600MB cap, Multi-Process, Full Cache) — click for Minimal Mode"
+        );
+    }
+}
+
 static WebKitWebContext *bb_get_container_context(int32_t container, bool is_private) {
     if (container < 0 || container >= BB_CONTAINERS) container = 0;
     if (is_private) container = 4;
@@ -314,20 +354,15 @@ static WebKitWebContext *bb_get_container_context(int32_t container, bool is_pri
         );
     }
 
-    /* BlueBlood Memory Discipline: cap WebProcess memory & trigger early GC/cache eviction */
-    WebKitMemoryPressureSettings *mps = webkit_memory_pressure_settings_new();
-    webkit_memory_pressure_settings_set_memory_limit(mps, 300);
-    webkit_memory_pressure_settings_set_strict_threshold(mps, 0.75);
-    webkit_memory_pressure_settings_set_conservative_threshold(mps, 0.50);
-    webkit_memory_pressure_settings_set_poll_interval(mps, 10.0);
-    webkit_website_data_manager_set_memory_pressure_settings(mps);
-    webkit_memory_pressure_settings_free(mps);
+    bb_apply_perf_profile(g_host.minimal_mode);
 
     WebKitWebContext *ctx = webkit_web_context_new_with_website_data_manager(dm);
     g_object_unref(dm);
 
-    /* Low-RAM document-browser cache model + shared process pool per container */
-    webkit_web_context_set_cache_model(ctx, WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER);
+    webkit_web_context_set_cache_model(
+        ctx,
+        g_host.minimal_mode ? WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER : WEBKIT_CACHE_MODEL_WEB_BROWSER
+    );
     webkit_web_context_set_process_model(ctx, WEBKIT_PROCESS_MODEL_MULTIPLE_SECONDARY_PROCESSES);
 
     g_host.contexts[container] = ctx;
@@ -438,7 +473,7 @@ static const char *BB_YT_ADBLOCK_JS =
     "  }"
     "}"
     "new MutationObserver(sweep).observe(document.documentElement,{childList:true,subtree:true});"
-    "setInterval(sweep,400);"
+    "sweep();"
     "})();";
 
 static void bb_attach_shields_to_ucm(WebKitUserContentManager *ucm) {
@@ -662,10 +697,16 @@ static void on_filter_saved(GObject *source, GAsyncResult *res, gpointer user_da
 
 /* ---------- Public C API (called from Blood extern service WebKitHost) ---------- */
 
+static gboolean on_idle_heartbeat(gpointer d) {
+    (void)d;
+    return G_SOURCE_CONTINUE;
+}
+
 int32_t bb_wk_init(
     const uint8_t *title_ptr, size_t title_len,
     int32_t width, int32_t height,
     bool dark_mode,
+    bool minimal_mode,
     const uint8_t *profile_ptr, size_t profile_len
 ) {
     memset(&g_host, 0, sizeof(g_host));
@@ -678,7 +719,10 @@ int32_t bb_wk_init(
     char *title = bb_dup_slice(title_ptr, title_len);
     g_host.profile_dir = bb_dup_slice(profile_ptr, profile_len);
     g_host.dark_mode = dark_mode;
+    g_host.minimal_mode = minimal_mode;
     g_host.shields_enabled = true;
+    /* Single 2s idle heartbeat for Blood Auto-Sleep checks; input wakes epoll in 0ms */
+    g_host.heartbeat_id = g_timeout_add_seconds(2, on_idle_heartbeat, NULL);
 
     g_host.css_provider = gtk_css_provider_new();
     gtk_style_context_add_provider_for_screen(
@@ -777,7 +821,7 @@ int32_t bb_wk_init(
 
     g_host.omnibox = gtk_entry_new();
     gtk_style_context_add_class(gtk_widget_get_style_context(g_host.omnibox), "bb-omnibox");
-    gtk_entry_set_placeholder_text(GTK_ENTRY(g_host.omnibox), "Search with DuckDuckGo or enter web address...");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(g_host.omnibox), "Search with Google or enter web address...");
     g_signal_connect(g_host.omnibox, "activate", G_CALLBACK(on_omnibox_activate), NULL);
     gtk_box_pack_start(GTK_BOX(omni_wrap), g_host.omnibox, TRUE, TRUE, 0);
 
@@ -796,9 +840,15 @@ int32_t bb_wk_init(
     g_signal_connect(g_host.shields_btn, "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)BB_EV_TOGGLE_SHIELDS);
     gtk_box_pack_start(GTK_BOX(g_host.nav_bar), g_host.shields_btn, FALSE, FALSE, 0);
 
-    g_host.search_btn = gtk_button_new_with_label("DuckDuckGo");
+    g_host.mode_btn = gtk_button_new_with_label(minimal_mode ? "Minimal" : "Full");
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.mode_btn), "bb-pill-btn");
+    gtk_widget_set_tooltip_text(g_host.mode_btn, "Switch Minimal (Low-RAM) / Full (Full Power) Mode");
+    g_signal_connect(g_host.mode_btn, "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)BB_EV_TOGGLE_PERF);
+    gtk_box_pack_start(GTK_BOX(g_host.nav_bar), g_host.mode_btn, FALSE, FALSE, 0);
+
+    g_host.search_btn = gtk_button_new_with_label("Google");
     gtk_style_context_add_class(gtk_widget_get_style_context(g_host.search_btn), "bb-pill-btn");
-    gtk_widget_set_tooltip_text(g_host.search_btn, "Cycle Search Engine (DuckDuckGo / Google / Wikipedia)");
+    gtk_widget_set_tooltip_text(g_host.search_btn, "Cycle Search Engine (Google / DuckDuckGo / Wikipedia)");
     g_signal_connect(g_host.search_btn, "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)BB_EV_CYCLE_SEARCH);
     gtk_box_pack_start(GTK_BOX(g_host.nav_bar), g_host.search_btn, FALSE, FALSE, 0);
 
@@ -1216,22 +1266,18 @@ int32_t bb_wk_set_zoom(uint64_t tab_id, int32_t zoom_pct) {
     return 0;
 }
 
-static gboolean on_pump_wakeup(gpointer d) {
-    bool *fired = (bool *)d;
-    if (fired) *fired = true;
-    return G_SOURCE_REMOVE;
+int32_t bb_wk_set_perf_mode(bool minimal_mode) {
+    if (!g_host.initialized) return -1;
+    bb_apply_perf_profile(minimal_mode);
+    return 0;
 }
 
 int32_t bb_wk_pump(int32_t max_iters) {
-    if (!g_host.initialized) return 0;
-    if (!g_host.running) return 0;
+    if (!g_host.initialized || !g_host.running) return 0;
     int n = 0;
     if (g_host.q_count == 0 && !gtk_events_pending()) {
-        /* Block cleanly on Wayland/GLib epoll with 16ms cap: 0% idle CPU, instant input wakeup */
-        bool fired = false;
-        guint tid = g_timeout_add(16, on_pump_wakeup, &fired);
+        /* Pure event-driven Wayland/GLib epoll block: 0ms input latency, 0% idle CPU */
         g_main_context_iteration(NULL, TRUE);
-        if (!fired) g_source_remove(tid);
         n++;
     }
     while (n < max_iters && gtk_events_pending()) {
@@ -1276,6 +1322,10 @@ int32_t bb_wk_poll_event(
 
 void bb_wk_shutdown(void) {
     if (!g_host.initialized) return;
+    if (g_host.heartbeat_id > 0) {
+        g_source_remove(g_host.heartbeat_id);
+        g_host.heartbeat_id = 0;
+    }
     while (g_host.q_count > 0) {
         free(g_host.queue[g_host.q_head].text);
         g_host.queue[g_host.q_head].text = NULL;

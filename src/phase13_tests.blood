@@ -49,6 +49,6 @@ test "internal_html renders Warm Blue BBB NewTab, Memory, Shields, History, Book
     assert cfg.contains("bb-action://cycle-search")
 
     let about = blue_blood.engine.internal_html.render_internal_page(.About, s)
-    assert about.contains("v0.03")
+    assert about.contains("v0.04")
     assert about.contains("WebKitGTK")
 }
