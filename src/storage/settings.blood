@@ -10,6 +10,9 @@ pub struct AppSettings {
     pub idle_preset: blue_blood.discarder.IdlePreset
     pub https_first: bool
     pub home_url: str
+    pub minimal_mode: bool = true
+    pub home_bg_url: str = ""
+    pub home_shortcuts: str = ""
 }
 
 /// Persisted per-host Shields & HTTPS exception record stored in SQLite `shields_site_prefs`.
@@ -25,10 +28,13 @@ pub fn AppSettings.defaults() -> AppSettings {
         dark_mode: true
         vertical_tabs: false
         show_bookmark_bar: true
-        search_engine: .DuckDuckGo
-        idle_preset: .FiveMin
+        search_engine: .Google
+        idle_preset: .OneMin
         https_first: true
         home_url: "blood://newtab"
+        minimal_mode: true
+        home_bg_url: ""
+        home_shortcuts: ""
     }
 }
 
@@ -56,9 +62,9 @@ priv fn engine_to_str(e: blue_blood.url_util.SearchEngine) -> str {
 
 priv fn str_to_engine(s: str) -> blue_blood.url_util.SearchEngine {
     match s {
-        "google" => .Google
+        "ddg" => .DuckDuckGo
         "wiki" | "wikipedia" => .Wikipedia
-        _ => .DuckDuckGo
+        _ => .Google
     }
 }
 
@@ -97,6 +103,9 @@ pub fn save_app_settings(mut db: bsqlite.Database, cfg: AppSettings) needs { std
     upsert_kv(mut db, "https_first", bool_to_str(cfg.https_first))?
     let home = if cfg.home_url.trim().is_empty() { "blood://newtab" } else { cfg.home_url.trim() }
     upsert_kv(mut db, "home_url", home)?
+    upsert_kv(mut db, "minimal_mode", bool_to_str(cfg.minimal_mode))?
+    upsert_kv(mut db, "home_bg_url", cfg.home_bg_url.trim())?
+    upsert_kv(mut db, "home_shortcuts", cfg.home_shortcuts)?
 }
 
 /// Load persisted browser settings from SQLite `app_settings`, falling back to defaults for unset keys.
@@ -118,6 +127,9 @@ pub fn load_app_settings(mut db: bsqlite.Database) -> AppSettings needs { std.sy
                     cfg.home_url = v.trim()
                 }
             }
+            "minimal_mode" => cfg.minimal_mode = str_to_bool(v, cfg.minimal_mode)
+            "home_bg_url" => cfg.home_bg_url = v.trim()
+            "home_shortcuts" => cfg.home_shortcuts = v
             _ => ()
         }
     }

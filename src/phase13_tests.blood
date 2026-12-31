@@ -1,15 +1,16 @@
 namespace blue_blood.phase13_tests
 
-test "v0.03 defaults to DuckDuckGo with zero Brave Search branding and cycles Google -> Wikipedia -> DuckDuckGo" {
+test "v0.04 defaults to Google and Minimal Mode with zero Brave Search branding and cycles DuckDuckGo -> Wikipedia -> Google" {
     let s = blue_blood.shell.BrowserState.new()
-    assert s.search_engine == .DuckDuckGo
+    assert s.search_engine == .Google
+    assert s.minimal_mode
     let q = blue_blood.url_util.resolve_omnibox("youtube", s.search_engine)
     assert q.kind == .SearchQuery
-    assert q.url == "https://duckduckgo.com/?q=youtube"
+    assert q.url == "https://www.google.com/search?q=youtube"
     assert !q.url.contains("brave")
-    assert s.search_engine.next() == .Google
+    assert s.search_engine.next() == .DuckDuckGo
     assert s.search_engine.next().next() == .Wikipedia
-    assert s.search_engine.next().next().next() == .DuckDuckGo
+    assert s.search_engine.next().next().next() == .Google
 }
 
 test "ShieldsBlocker compiles native WebKitUserContentFilterStore JSON rules with custom rules and cosmetic selectors" {
@@ -31,8 +32,7 @@ test "internal_html renders Warm Blue BBB NewTab, Memory, Shields, History, Book
     let s = blue_blood.shell.BrowserState.new()
     let newtab = blue_blood.engine.internal_html.render_internal_page(.NewTab, s)
     assert newtab.contains("BlueBlood Browser")
-    assert newtab.contains("v0.03 Hybrid")
-    assert newtab.contains("DuckDuckGo")
+    assert newtab.contains("Google")
     assert newtab.contains("youtube.com")
     assert newtab.contains("bb-action://search?q=")
     assert !newtab.contains("Brave Search")

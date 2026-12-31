@@ -81,7 +81,7 @@ test "Phase 11 end-to-end: Settings SQLite persistence, AES-GCM Password Vault U
         let s2 = blue_blood.shell.BrowserState.new()
         s2.attach_profile_db(db_path)
         assert !s2.dark_mode
-        assert s2.search_engine == .Google
+        assert s2.search_engine == .DuckDuckGo
         assert s2.tabs.home_url == "https://blood-lang.org"
         assert s2.custom_shield_rules.len() == 1
         assert s2.blocker.should_block_pure("https://sub.phase11-ad.example/script.js", true)

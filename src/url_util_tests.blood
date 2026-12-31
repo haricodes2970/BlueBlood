@@ -52,11 +52,11 @@ test "natural language and non-domains route to active search engine with encodi
 }
 
 test "search engine cycling covers all engines" {
-    let e0 = blue_blood.url_util.SearchEngine.DuckDuckGo
+    let e0 = blue_blood.url_util.SearchEngine.Google
     let e1 = e0.next()
     let e2 = e1.next()
     let e3 = e2.next()
-    assert e1 == .Google
+    assert e1 == .DuckDuckGo
     assert e2 == .Wikipedia
-    assert e3 == .DuckDuckGo
+    assert e3 == .Google
 }

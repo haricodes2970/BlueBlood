@@ -50,12 +50,12 @@ pub fn SearchEngine.label(engine: SearchEngine) -> str {
     }
 }
 
-/// Cycle to the next configured search engine.
+/// Cycle to the next configured search engine (Google -> DuckDuckGo -> Wikipedia -> Google).
 pub fn SearchEngine.next(engine: SearchEngine) -> SearchEngine {
     match engine {
-        .DuckDuckGo => .Google
-        .Google => .Wikipedia
-        .Wikipedia => .DuckDuckGo
+        .Google => .DuckDuckGo
+        .DuckDuckGo => .Wikipedia
+        .Wikipedia => .Google
     }
 }
 

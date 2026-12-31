@@ -1019,7 +1019,7 @@ priv fn draw_about_page(
                     blue_blood.theme.logo.draw_bbb_logo(mut ctx, 48.0, p.dark)
                 }
                 v.col("about_titles", ui.Box { gap: 3.0 }) { mut v =>
-                    v.text("about_t", "BlueBlood Browser v0.03", title_st)
+                    v.text("about_t", "BlueBlood Browser v0.04", title_st)
                     v.text(
                         "about_s",
                         "Hybrid Pure-Blood Core + Native WebKitGTK  •  Blood 0.0.27  •  OpenSSL 3.5.9  •  Zero-GC",
