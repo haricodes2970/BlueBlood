@@ -35,52 +35,67 @@ priv fn push_bbb_shield_svg(mut out: std.bytes.Bytes, size_px: u64) {
 }
 
 priv fn page_shell(title: str, dark: bool, bg_img_url: str, body_html: str) -> str {
-    let bg = if dark { "#090D16" } else { "#F4F7FB" }
-    let fg = if dark { "#EFF6FF" } else { "#0F172A" }
-    let muted = if dark { "#94A3B8" } else { "#475569" }
-    let card = if dark { "rgba(15,23,42,0.88)" } else { "rgba(255,255,255,0.90)" }
-    let card_border = if dark { "#1E2E4A" } else { "#CBD8EB" }
-    let input_bg = if dark { "#0A1120" } else { "#FFFFFF" }
+    let bg = if dark { "#0B1120" } else { "#F6F8FC" }
+    let fg = if dark { "#F1F5F9" } else { "#0F172A" }
+    let muted = if dark { "#8FA3BF" } else { "#64748B" }
+    let card = if dark { "rgba(17,27,46,0.92)" } else { "rgba(255,255,255,0.95)" }
+    let card_hover = if dark { "rgba(26,40,68,0.95)" } else { "#FFFFFF" }
+    let card_border = if dark { "#1E2D4A" } else { "#E2E8F0" }
+    let input_bg = if dark { "#111B2E" } else { "#FFFFFF" }
     let accent = if dark { "#3B82F6" } else { "#2563EB" }
-    let accent_soft = if dark { "#172744" } else { "#DBEAFE" }
+    let accent_soft = if dark { "rgba(59,130,246,0.16)" } else { "#EFF6FF" }
     let accent_hi = if dark { "#93C5FD" } else { "#1D4ED8" }
-    let scrim = if dark { "rgba(9,13,22,0.72)" } else { "rgba(244,247,251,0.76)" }
+    let scrim = if dark { "rgba(11,17,32,0.72)" } else { "rgba(246,248,252,0.78)" }
+    let shadow = if dark { "0 8px 30px rgba(0,0,0,0.38)" } else { "0 4px 20px rgba(15,23,42,0.06)" }
 
     let esc_title = html_escape(title)
-    let out = std.bytes.Bytes.with_capacity(body_html.len() + 2560)
+    let out = std.bytes.Bytes.with_capacity(body_html.len() + 3072)
     out.push_bytes("<!doctype html><html><head><meta charset='utf-8'><title>$esc_title</title><style>")
     out.push_bytes("*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}")
     if !bg_img_url.is_empty() {
         let esc_bg = html_escape(bg_img_url)
-        out.push_bytes("body{background:linear-gradient($scrim,$scrim),url('$esc_bg') center/cover fixed no-repeat;background-color:$bg;color:$fg;min-height:100vh;padding:36px 24px;line-height:1.5}")
+        out.push_bytes("body{background:linear-gradient($scrim,$scrim),url('$esc_bg') center/cover fixed no-repeat;background-color:$bg;color:$fg;min-height:100vh;padding:32px 24px;line-height:1.5}")
     } else {
-        out.push_bytes("body{background:$bg;color:$fg;min-height:100vh;padding:36px 24px;line-height:1.5}")
+        out.push_bytes("body{background:$bg;color:$fg;min-height:100vh;padding:32px 24px;line-height:1.5}")
     }
-    out.push_bytes(".wrap{max-width:920px;margin:0 auto}")
-    out.push_bytes(".hero{display:flex;flex-direction:column;align-items:center;text-align:center;gap:14px;margin-bottom:26px}")
-    out.push_bytes(".hero h1{font-size:28px;font-weight:800;letter-spacing:-0.02em}")
-    out.push_bytes(".sub{color:$muted;font-size:13.5px}")
-    out.push_bytes(".search-form{display:flex;gap:10px;width:100%;max-width:620px;margin-top:4px}")
-    out.push_bytes(".search-input{flex:1;background:$input_bg;color:$fg;border:1.5px solid $card_border;border-radius:999px;padding:11px 18px;font-size:14.5px;outline:none}")
-    out.push_bytes(".search-input:focus{border-color:$accent;box-shadow:0 0 0 3px rgba(59,130,246,0.22)}")
-    out.push_bytes(".btn{background:$accent;color:#fff;border:none;border-radius:999px;padding:9px 18px;font-weight:700;font-size:13px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px}")
+    out.push_bytes(".wrap{max-width:860px;margin:0 auto}")
+    out.push_bytes(".ntp{display:flex;flex-direction:column;align-items:center;padding-top:9vh}")
+    out.push_bytes(".brand{display:flex;align-items:center;gap:12px;margin-bottom:26px}")
+    out.push_bytes(".brand-title{font-size:28px;font-weight:750;letter-spacing:-0.025em;color:$fg}")
+    out.push_bytes(".search-box{display:flex;align-items:center;gap:10px;width:100%;max-width:580px;background:$input_bg;border:1px solid $card_border;border-radius:999px;padding:6px 16px 6px 18px;box-shadow:$shadow}")
+    out.push_bytes(".search-box:focus-within{border-color:$accent;box-shadow:0 0 0 3px rgba(59,130,246,0.20)}")
+    out.push_bytes(".search-icon{color:$muted;flex-shrink:0}")
+    out.push_bytes(".search-input{flex:1;background:transparent;color:$fg;border:none;font-size:15px;padding:8px 0;outline:none}")
+    out.push_bytes(".search-input::placeholder{color:$muted}")
+    out.push_bytes(".dial{display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:10px;width:100%;max-width:580px;margin-top:34px}")
+    out.push_bytes(".dial-wrap{position:relative}")
+    out.push_bytes(".dial-item{display:flex;flex-direction:column;align-items:center;gap:9px;padding:14px 8px;border-radius:14px;text-decoration:none;color:$fg;transition:background .15s}")
+    out.push_bytes(".dial-item:hover{background:$card_hover}")
+    out.push_bytes(".dial-icon{width:46px;height:46px;border-radius:14px;background:$card;border:1px solid $card_border;display:flex;align-items:center;justify-content:center;font-weight:750;font-size:16px;color:$accent_hi;box-shadow:$shadow}")
+    out.push_bytes(".dial-name{font-size:12.5px;font-weight:500;color:$fg;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}")
+    out.push_bytes(".dial-del{position:absolute;top:4px;right:6px;width:20px;height:20px;border-radius:999px;display:flex;align-items:center;justify-content:center;text-decoration:none;color:$muted;font-size:12px;opacity:0;transition:opacity .15s}")
+    out.push_bytes(".dial-wrap:hover .dial-del{opacity:0.85}")
+    out.push_bytes(".dial-del:hover{opacity:1;background:$accent_soft;color:$accent_hi}")
+    out.push_bytes(".cust-dock{position:fixed;right:20px;bottom:18px;z-index:20}")
+    out.push_bytes(".cust-dock summary{list-style:none;cursor:pointer;background:$card;color:$muted;border:1px solid $card_border;border-radius:999px;padding:7px 14px;font-size:12.5px;font-weight:550;box-shadow:$shadow}")
+    out.push_bytes(".cust-dock summary:hover{color:$fg;border-color:$accent}")
+    out.push_bytes(".cust-panel{position:absolute;right:0;bottom:42px;width:340px;background:$card;border:1px solid $card_border;border-radius:16px;padding:16px;box-shadow:$shadow}")
+    out.push_bytes(".cust-panel h3{font-size:13.5px;font-weight:700;margin-bottom:10px}")
+    out.push_bytes(".cust-row{display:flex;gap:8px;margin-bottom:10px}")
+    out.push_bytes(".cust-in{flex:1;min-width:0;background:$input_bg;color:$fg;border:1px solid $card_border;border-radius:10px;padding:7px 10px;font-size:12.5px;outline:none}")
+    out.push_bytes(".cust-in:focus{border-color:$accent}")
+    out.push_bytes(".btn{background:$accent;color:#fff;border:none;border-radius:10px;padding:7px 14px;font-weight:600;font-size:12.5px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}")
     out.push_bytes(".btn-ghost{background:$accent_soft;color:$accent_hi;border:1px solid $card_border}")
-    out.push_bytes(".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin-top:18px}")
-    out.push_bytes(".tile-wrap{position:relative}")
-    out.push_bytes(".tile{background:$card;border:1px solid $card_border;border-radius:14px;padding:14px 16px;text-decoration:none;color:$fg;display:flex;flex-direction:column;gap:4px}")
-    out.push_bytes(".tile:hover{border-color:$accent}")
-    out.push_bytes(".tile-del{position:absolute;top:6px;right:8px;color:$muted;text-decoration:none;font-size:13px;font-weight:700;padding:2px 6px;border-radius:999px;opacity:0.45}")
-    out.push_bytes(".tile-del:hover{opacity:1;background:$accent_soft;color:$accent_hi}")
-    out.push_bytes(".tile-title{font-weight:700;font-size:14px}")
-    out.push_bytes(".tile-url{color:$muted;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}")
     out.push_bytes(".card{background:$card;border:1px solid $card_border;border-radius:16px;padding:20px 22px;margin-bottom:16px}")
     out.push_bytes(".card h2{font-size:18px;font-weight:750;margin-bottom:10px}")
-    out.push_bytes(".pills{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:4px}")
+    out.push_bytes(".sub{color:$muted;font-size:13.5px}")
+    out.push_bytes(".pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}")
     out.push_bytes(".pill{background:$accent_soft;color:$accent_hi;border:1px solid $card_border;border-radius:999px;padding:4px 12px;font-size:12px;font-weight:600;text-decoration:none}")
-    out.push_bytes("details.cust{margin-top:20px;background:$card;border:1px solid $card_border;border-radius:14px;padding:12px 16px}")
-    out.push_bytes("details.cust summary{cursor:pointer;font-weight:650;font-size:13px;color:$accent_hi}")
-    out.push_bytes(".cust-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}")
-    out.push_bytes(".cust-in{flex:1;min-width:160px;background:$input_bg;color:$fg;border:1px solid $card_border;border-radius:10px;padding:7px 12px;font-size:13px}")
+    out.push_bytes(".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin-top:14px}")
+    out.push_bytes(".tile{background:$card;border:1px solid $card_border;border-radius:14px;padding:14px 16px;text-decoration:none;color:$fg;display:flex;flex-direction:column;gap:4px}")
+    out.push_bytes(".tile:hover{border-color:$accent}")
+    out.push_bytes(".tile-title{font-weight:700;font-size:14px}")
+    out.push_bytes(".tile-url{color:$muted;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}")
     out.push_bytes("table{width:100%;border-collapse:collapse;margin-top:10px;font-size:13.5px}")
     out.push_bytes("th,td{text-align:left;padding:9px 10px;border-bottom:1px solid $card_border}")
     out.push_bytes("th{color:$muted;font-weight:650;font-size:12px;text-transform:uppercase;letter-spacing:0.04em}")
@@ -94,7 +109,18 @@ priv fn page_shell(title: str, dark: bool, bg_img_url: str, body_html: str) -> s
 
 /// Default homepage shortcuts serialized as `Title|URL` lines.
 pub fn default_home_shortcuts_raw() -> str {
-    "YouTube|https://www.youtube.com\nGoogle|https://www.google.com\nGitHub|https://github.com/haricodes2970/BlueBlood\nBlood Lang|https://blood-lang.org\nWikipedia|https://en.wikipedia.org\nRAM Profiler|blood://memory\nShields|blood://shields\nSettings|blood://settings"
+    "YouTube|https://www.youtube.com\nGoogle|https://www.google.com\nGitHub|https://github.com/haricodes2970/BlueBlood\nBlood Lang|https://blood-lang.org\nWikipedia|https://en.wikipedia.org\nSettings|blood://settings"
+}
+
+priv fn monogram_for(title: str) -> str {
+    let clean = title.trim()
+    if clean.is_empty() {
+        return "B"
+    }
+    let b0 = clean.byte(0)
+    let out = std.bytes.Bytes.with_capacity(2)
+    out.push_byte(if b0 >= 'a' && b0 <= 'z' { b0 - 32 } else { b0 })
+    out.to_str() ?? "B"
 }
 
 priv fn push_shortcut_tiles(mut b: std.bytes.Bytes, raw: str) {
@@ -108,57 +134,50 @@ priv fn push_shortcut_tiles(mut b: std.bytes.Bytes, raw: str) {
                 continue(i + 1)
             }
             if pipe_ix is .Some(p) && p > 0 && p + 1 < clean.len() {
-                let t = html_escape(clean[0..p].trim())
+                let raw_t = clean[0..p].trim()
+                let t = html_escape(raw_t)
+                let mono = html_escape(monogram_for(raw_t))
                 let u_raw = clean[(p + 1)..clean.len()].trim()
                 let u = html_escape(u_raw)
                 let u_enc = blue_blood.url_util.percent_encode_query(u_raw)
-                b.push_bytes("<div class='tile-wrap'><a class='tile' href='$u'><div class='tile-title'>$t</div><div class='tile-url'>$u</div></a>")
-                b.push_bytes("<a class='tile-del' title='Remove shortcut' href='bb-action://del-shortcut?u=$u_enc'>x</a></div>")
+                b.push_bytes("<div class='dial-wrap'><a class='dial-item' href='$u' title='$u'><div class='dial-icon'>$mono</div><div class='dial-name'>$t</div></a>")
+                b.push_bytes("<a class='dial-del' title='Remove' href='bb-action://del-shortcut?u=$u_enc'>&times;</a></div>")
             }
         }
     }
 }
 
 priv fn render_newtab(s: blue_blood.shell.BrowserState) -> str {
-    let counts = s.tabs.counts()
     let engine = html_escape(s.search_engine.label())
-    let rules = s.blocker.rule_count()
-    let mode_lbl = if s.minimal_mode { "Minimal Mode (Low-RAM)" } else { "Full Mode (Full Power)" }
     let bg_val = html_escape(s.home_bg_url)
+    let mode_txt = if s.minimal_mode { "Minimal" } else { "Full" }
     let b = std.bytes.Bytes.with_capacity(4096)
-    b.push_bytes("<div class='hero'>")
-    push_bbb_shield_svg(mut b, 64)
-    b.push_bytes("<h1>BlueBlood Browser</h1>")
-    b.push_bytes("<p class='sub'>v0.04 — Minimal Warm Blue + Native WebKitGTK | $mode_lbl</p>")
-    b.push_bytes("<form class='search-form' onsubmit=\"event.preventDefault();var q=document.getElementById('q').value.trim();if(q){window.location='bb-action://search?q='+encodeURIComponent(q);}\">")
-    b.push_bytes("<input id='q' class='search-input' type='text' autofocus placeholder='Search with $engine or type a URL (e.g. youtube.com)...'/>")
-    b.push_bytes("<button class='btn' type='submit'>Search</button></form>")
-    b.push_bytes("<div class='pills'>")
-    b.push_bytes("<a class='pill' href='bb-action://toggle-perf'>Mode: ${if s.minimal_mode { "Minimal" } else { "Full" }}</a>")
-    b.push_bytes("<a class='pill' href='bb-action://cycle-search'>Search: $engine</a>")
-    b.push_bytes("<span class='pill'>Tabs: ${counts.active} active / ${counts.discarded} slept</span>")
-    b.push_bytes("<span class='pill'>Shields: $rules rules</span>")
-    b.push_bytes("</div></div>")
-    b.push_bytes("<div class='grid'>")
+    b.push_bytes("<div class='ntp'><div class='brand'>")
+    push_bbb_shield_svg(mut b, 46)
+    b.push_bytes("<span class='brand-title'>BlueBlood</span></div>")
+    b.push_bytes("<form class='search-box' onsubmit=\"event.preventDefault();var q=document.getElementById('q').value.trim();if(q){window.location='bb-action://search?q='+encodeURIComponent(q);}\">")
+    b.push_bytes("<svg class='search-icon' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round'><circle cx='11' cy='11' r='7'/><line x1='20' y1='20' x2='16.65' y2='16.65'/></svg>")
+    b.push_bytes("<input id='q' class='search-input' type='text' autofocus placeholder='Search $engine or type a URL'/>")
+    b.push_bytes("</form>")
+    b.push_bytes("<div class='dial'>")
     push_shortcut_tiles(mut b, s.home_shortcuts)
-    b.push_bytes("</div>")
-    b.push_bytes("<details class='cust'><summary>Customize Homepage (Shortcuts &amp; Background)</summary>")
+    b.push_bytes("</div></div>")
+    b.push_bytes("<details class='cust-dock'><summary>Customize</summary><div class='cust-panel'>")
+    b.push_bytes("<h3>Add shortcut</h3>")
     b.push_bytes("<form class='cust-row' onsubmit=\"event.preventDefault();var t=document.getElementById('st').value.trim();var u=document.getElementById('su').value.trim();if(t&&u){window.location='bb-action://add-shortcut?t='+encodeURIComponent(t)+'&u='+encodeURIComponent(u);}\">")
-    b.push_bytes("<input id='st' class='cust-in' type='text' placeholder='Shortcut name (e.g. Gmail)'/>")
-    b.push_bytes("<input id='su' class='cust-in' type='text' placeholder='https://mail.google.com'/>")
-    b.push_bytes("<button class='btn' type='submit'>+ Add</button></form>")
+    b.push_bytes("<input id='st' class='cust-in' type='text' placeholder='Name'/>")
+    b.push_bytes("<input id='su' class='cust-in' type='text' placeholder='https://...'/>")
+    b.push_bytes("<button class='btn' type='submit'>Add</button></form>")
+    b.push_bytes("<h3>Wallpaper</h3>")
     b.push_bytes("<form class='cust-row' onsubmit=\"event.preventDefault();var bg=document.getElementById('bg').value.trim();window.location=bg?('bb-action://set-bg?u='+encodeURIComponent(bg)):'bb-action://clear-bg';\">")
-    b.push_bytes("<input id='bg' class='cust-in' type='text' value='$bg_val' placeholder='Background image URL or file:///path/wallpaper.jpg'/>")
-    b.push_bytes("<button class='btn' type='submit'>Set Background</button>")
-    b.push_bytes("<a class='btn btn-ghost' href='bb-action://clear-bg'>Reset</a></form></details>")
-    b.push_bytes("<div style='display:flex;gap:10px;justify-content:center;margin-top:18px;flex-wrap:wrap'>")
-    b.push_bytes("<a class='btn btn-ghost' href='blood://history'>History</a>")
-    b.push_bytes("<a class='btn btn-ghost' href='blood://bookmarks'>Bookmarks</a>")
-    b.push_bytes("<a class='btn btn-ghost' href='blood://shortcuts'>Shortcuts</a>")
-    b.push_bytes("<a class='btn btn-ghost' href='blood://about'>About v0.04</a>")
-    b.push_bytes("<a class='btn btn-ghost' href='bb-action://new-private'>+ Private Tab</a>")
-    b.push_bytes("</div>")
-    page_shell("New Tab — BlueBlood", s.dark_mode, s.home_bg_url, b.to_str() ?? "")
+    b.push_bytes("<input id='bg' class='cust-in' type='text' value='$bg_val' placeholder='Image URL or file:///...'/>")
+    b.push_bytes("<button class='btn' type='submit'>Apply</button>")
+    b.push_bytes("<a class='btn btn-ghost' href='bb-action://clear-bg'>Reset</a></form>")
+    b.push_bytes("<div class='cust-row' style='margin-bottom:0'>")
+    b.push_bytes("<a class='btn btn-ghost' style='flex:1' href='bb-action://toggle-perf'>Mode: $mode_txt</a>")
+    b.push_bytes("<a class='btn btn-ghost' style='flex:1' href='bb-action://toggle-theme'>Switch Palette</a>")
+    b.push_bytes("</div></div></details>")
+    page_shell("New Tab", s.dark_mode, s.home_bg_url, b.to_str() ?? "")
 }
 
 priv fn render_memory(s: blue_blood.shell.BrowserState) -> str {

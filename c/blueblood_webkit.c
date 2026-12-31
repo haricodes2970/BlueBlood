@@ -93,21 +93,19 @@ typedef struct {
     GtkWidget        *fwd_btn;
     GtkWidget        *reload_btn;
     GtkWidget        *home_btn;
-    GtkWidget        *lock_label;
+    GtkWidget        *lock_icon;
     GtkWidget        *omnibox;
     GtkWidget        *star_btn;
+    GtkWidget        *star_icon;
     GtkWidget        *shields_btn;
+    GtkWidget        *menu_btn;
+    GtkWidget        *menu_popover;
     GtkWidget        *mode_btn;
     GtkWidget        *search_btn;
-    GtkWidget        *sleep_btn;
     GtkWidget        *theme_btn;
-    GtkWidget        *private_btn;
     GtkWidget        *bm_bar;
     GtkWidget        *progress_bar;
     GtkWidget        *web_stack;
-    GtkWidget        *status_bar;
-    GtkWidget        *status_left;
-    GtkWidget        *status_right;
 
     WebKitWebContext             *contexts[BB_CONTAINERS];
     WebKitUserContentFilterStore *filter_store;
@@ -197,85 +195,100 @@ static GdkPixbuf *bb_make_logo_pixbuf(int size) {
     return pb;
 }
 
-/* Warm Blue Theme CSS: Sapphire & Twilight (Dark) + Warm Porcelain (Light) */
+/* Warm Blue Theme CSS: Strictly 2 Palettes — Sapphire & Twilight (Dark) + Warm Porcelain (Light) */
 static const char *BB_CSS_DARK =
-    "window.bb-window { background-color: #090D16; color: #EFF6FF; }"
-    ".bb-tabstrip { background-color: #070B13; padding: 6px 10px 4px 10px; border-bottom: 1px solid #1B2840; }"
-    ".bb-brand-badge { padding: 2px 6px; margin-right: 4px; }"
-    ".bb-tab { background-color: #0F172A; color: #94A3B8; border: 1px solid #1E293B; border-radius: 10px; padding: 0px 4px; margin-right: 4px; min-height: 30px; }"
-    ".bb-tab:hover { background-color: #16223A; color: #E2E8F0; border-color: #2E456B; }"
-    ".bb-tab-active { background-color: #172744; color: #F8FAFC; border: 1px solid #3B82F6; box-shadow: inset 0 1px 0 rgba(147,197,253,0.22); }"
-    ".bb-tab-slept { opacity: 0.65; }"
-    ".bb-tab-btn { background: transparent; border: none; box-shadow: none; padding: 3px 6px; color: inherit; font-weight: 500; font-size: 12.5px; }"
-    ".bb-tab-close { background: transparent; border: none; box-shadow: none; padding: 1px 5px; min-width: 18px; min-height: 18px; border-radius: 999px; color: #94A3B8; font-size: 11px; }"
-    ".bb-tab-close:hover { background-color: rgba(248,113,113,0.22); color: #FCA5A5; }"
-    ".bb-dot { font-size: 9px; margin-right: 4px; }"
+    "window.bb-window { background-color: #0A0F1D; color: #F1F5F9; }"
+    ".bb-tabstrip { background-color: #0A0F1D; padding: 6px 8px 0px 8px; }"
+    ".bb-brand-badge { padding: 0px 6px 4px 4px; }"
+    ".bb-tab { background-color: transparent; color: #8FA3BF; border: none; border-radius: 10px 10px 0px 0px; padding: 0px 4px 0px 6px; margin-right: 2px; min-height: 34px; }"
+    ".bb-tab:hover { background-color: rgba(30,45,74,0.55); color: #E2E8F0; }"
+    ".bb-tab-active { background-color: #111B2E; color: #F8FAFC; box-shadow: inset 0 2px 0 #3B82F6; }"
+    ".bb-tab-slept { opacity: 0.55; }"
+    ".bb-tab-btn { background: transparent; border: none; box-shadow: none; padding: 2px 6px 2px 2px; color: inherit; font-weight: 500; font-size: 12.5px; }"
+    ".bb-tab-close { background: transparent; border: none; box-shadow: none; padding: 2px; min-width: 20px; min-height: 20px; border-radius: 999px; color: #7C92B2; }"
+    ".bb-tab-close:hover { background-color: rgba(248,113,113,0.18); color: #FCA5A5; }"
+    ".bb-newtab-btn { background: transparent; border: none; box-shadow: none; border-radius: 999px; min-width: 28px; min-height: 28px; padding: 2px; margin: 2px 0px 4px 4px; color: #94A3B8; }"
+    ".bb-newtab-btn:hover { background-color: rgba(59,130,246,0.18); color: #F8FAFC; }"
+    ".bb-dot { font-size: 8px; margin-right: 5px; }"
     ".dot-personal { color: #60A5FA; }"
     ".dot-work     { color: #34D399; }"
     ".dot-banking  { color: #FBBF24; }"
     ".dot-shopping { color: #F472B6; }"
     ".dot-private  { color: #C084FC; }"
-    ".bb-navbar { background-color: #0E1525; padding: 6px 10px; border-bottom: 1px solid #1B2840; }"
-    ".bb-icon-btn { background-color: transparent; color: #CBD5E1; border: 1px solid transparent; border-radius: 8px; padding: 4px 8px; min-height: 28px; min-width: 28px; font-weight: 600; font-size: 13px; box-shadow: none; }"
-    ".bb-icon-btn:hover { background-color: #1A2742; color: #FFFFFF; border-color: #2D436B; }"
-    ".bb-pill-btn { background-color: #15223B; color: #BFDBFE; border: 1px solid #263E68; border-radius: 999px; padding: 4px 11px; min-height: 28px; font-size: 12px; font-weight: 600; box-shadow: none; }"
-    ".bb-pill-btn:hover { background-color: #1E3257; color: #FFFFFF; border-color: #3B82F6; }"
-    ".bb-shields-on { background-color: #172B4D; color: #60A5FA; border-color: #3B82F6; }"
-    ".bb-shields-off { background-color: #2A1922; color: #FDA4AF; border-color: #9F1239; }"
-    ".bb-omnibox-wrap { background-color: #09101D; border: 1.5px solid #243757; border-radius: 999px; padding: 0px 10px; min-height: 34px; }"
-    ".bb-omnibox-wrap:focus-within { border-color: #60A5FA; box-shadow: 0 0 0 2px rgba(59,130,246,0.22); }"
-    ".bb-lock-secure { color: #34D399; font-size: 12px; font-weight: 700; margin-right: 4px; }"
-    ".bb-lock-internal { color: #60A5FA; font-size: 12px; font-weight: 700; margin-right: 4px; }"
-    ".bb-lock-plain { color: #FBBF24; font-size: 12px; font-weight: 700; margin-right: 4px; }"
+    ".bb-navbar { background-color: #111B2E; padding: 6px 10px; border-bottom: 1px solid #1C2B47; }"
+    ".bb-icon-btn { background: transparent; color: #CBD5E1; border: none; border-radius: 999px; padding: 5px; min-height: 30px; min-width: 30px; box-shadow: none; }"
+    ".bb-icon-btn:hover { background-color: rgba(148,163,184,0.14); color: #FFFFFF; }"
+    ".bb-shields-on { color: #60A5FA; }"
+    ".bb-shields-on:hover { background-color: rgba(59,130,246,0.18); color: #93C5FD; }"
+    ".bb-shields-off { color: #F87171; }"
+    ".bb-shields-off:hover { background-color: rgba(248,113,113,0.16); color: #FCA5A5; }"
+    ".bb-omnibox-wrap { background-color: #0A1120; border: 1.5px solid #1D2D4A; border-radius: 999px; padding: 0px 6px 0px 12px; min-height: 34px; }"
+    ".bb-omnibox-wrap:focus-within { background-color: #080E1B; border-color: #3B82F6; box-shadow: 0 0 0 2px rgba(59,130,246,0.22); }"
+    ".bb-lock-secure { color: #34D399; margin-right: 4px; }"
+    ".bb-lock-internal { color: #64748B; margin-right: 4px; }"
+    ".bb-lock-plain { color: #FBBF24; margin-right: 4px; }"
     "entry.bb-omnibox { background: transparent; border: none; box-shadow: none; color: #F8FAFC; font-size: 13.5px; caret-color: #60A5FA; padding: 4px 4px; }"
     "entry.bb-omnibox selection { background-color: #2563EB; color: #FFFFFF; }"
+    ".bb-star-btn { background: transparent; border: none; box-shadow: none; border-radius: 999px; padding: 4px; min-width: 26px; min-height: 26px; color: #64748B; }"
+    ".bb-star-btn:hover { background-color: rgba(148,163,184,0.14); color: #E2E8F0; }"
     ".bb-star-active { color: #FBBF24; }"
-    ".bb-bmbar { background-color: #0B1220; padding: 4px 12px; border-bottom: 1px solid #162238; }"
-    ".bb-bm-btn { background-color: #111C31; color: #CBD5E1; border: 1px solid #1E2E4A; border-radius: 999px; padding: 2px 10px; min-height: 22px; font-size: 11.5px; box-shadow: none; }"
-    ".bb-bm-btn:hover { background-color: #1B2D4E; color: #FFFFFF; border-color: #3B82F6; }"
-    "progressbar.bb-progress trough { min-height: 2px; background-color: #0E1525; border: none; }"
-    "progressbar.bb-progress progress { min-height: 2px; background-image: linear-gradient(90deg, #2563EB, #60A5FA, #38BDF8); border: none; }"
-    ".bb-statusbar { background-color: #070B13; color: #94A3B8; padding: 3px 12px; border-top: 1px solid #162238; font-size: 11.5px; }"
-    ".bb-sleep-view { background-color: #0A101D; color: #CBD5E1; }";
+    ".bb-bmbar { background-color: #111B2E; padding: 2px 10px 5px 10px; border-bottom: 1px solid #1C2B47; }"
+    ".bb-bm-btn { background: transparent; color: #94A3B8; border: none; border-radius: 6px; padding: 3px 9px; min-height: 22px; font-size: 12px; font-weight: 500; box-shadow: none; }"
+    ".bb-bm-btn:hover { background-color: rgba(148,163,184,0.12); color: #F8FAFC; }"
+    "popover.bb-popover { background-color: #111B2E; border: 1px solid #243656; border-radius: 12px; padding: 6px; }"
+    ".bb-menu-item { background: transparent; color: #E2E8F0; border: none; border-radius: 8px; padding: 7px 12px; font-size: 13px; font-weight: 500; box-shadow: none; }"
+    ".bb-menu-item:hover { background-color: rgba(59,130,246,0.18); color: #FFFFFF; }"
+    "separator.bb-menu-sep { background-color: #1F304F; margin: 4px 6px; min-height: 1px; }"
+    "progressbar.bb-progress trough { min-height: 2px; background-color: #111B2E; border: none; }"
+    "progressbar.bb-progress progress { min-height: 2px; background-image: linear-gradient(90deg, #2563EB, #60A5FA); border: none; }"
+    ".bb-sleep-view { background-color: #0B1120; color: #94A3B8; }";
 
 static const char *BB_CSS_LIGHT =
-    "window.bb-window { background-color: #F4F7FB; color: #0F172A; }"
-    ".bb-tabstrip { background-color: #E6EEF8; padding: 6px 10px 4px 10px; border-bottom: 1px solid #CBD8EB; }"
-    ".bb-brand-badge { padding: 2px 6px; margin-right: 4px; }"
-    ".bb-tab { background-color: #EDF3FB; color: #475569; border: 1px solid #CBD8EB; border-radius: 10px; padding: 0px 4px; margin-right: 4px; min-height: 30px; }"
-    ".bb-tab:hover { background-color: #FFFFFF; color: #0F172A; border-color: #93C5FD; }"
-    ".bb-tab-active { background-color: #FFFFFF; color: #0F172A; border: 1px solid #2563EB; box-shadow: 0 1px 3px rgba(37,99,235,0.12); }"
-    ".bb-tab-slept { opacity: 0.65; }"
-    ".bb-tab-btn { background: transparent; border: none; box-shadow: none; padding: 3px 6px; color: inherit; font-weight: 500; font-size: 12.5px; }"
-    ".bb-tab-close { background: transparent; border: none; box-shadow: none; padding: 1px 5px; min-width: 18px; min-height: 18px; border-radius: 999px; color: #64748B; font-size: 11px; }"
-    ".bb-tab-close:hover { background-color: rgba(239,68,68,0.14); color: #DC2626; }"
-    ".bb-dot { font-size: 9px; margin-right: 4px; }"
+    "window.bb-window { background-color: #E4EDF8; color: #0F172A; }"
+    ".bb-tabstrip { background-color: #E4EDF8; padding: 6px 8px 0px 8px; }"
+    ".bb-brand-badge { padding: 0px 6px 4px 4px; }"
+    ".bb-tab { background-color: transparent; color: #475569; border: none; border-radius: 10px 10px 0px 0px; padding: 0px 4px 0px 6px; margin-right: 2px; min-height: 34px; }"
+    ".bb-tab:hover { background-color: rgba(255,255,255,0.55); color: #0F172A; }"
+    ".bb-tab-active { background-color: #FFFFFF; color: #0F172A; box-shadow: inset 0 2px 0 #2563EB; }"
+    ".bb-tab-slept { opacity: 0.55; }"
+    ".bb-tab-btn { background: transparent; border: none; box-shadow: none; padding: 2px 6px 2px 2px; color: inherit; font-weight: 500; font-size: 12.5px; }"
+    ".bb-tab-close { background: transparent; border: none; box-shadow: none; padding: 2px; min-width: 20px; min-height: 20px; border-radius: 999px; color: #64748B; }"
+    ".bb-tab-close:hover { background-color: rgba(239,68,68,0.12); color: #DC2626; }"
+    ".bb-newtab-btn { background: transparent; border: none; box-shadow: none; border-radius: 999px; min-width: 28px; min-height: 28px; padding: 2px; margin: 2px 0px 4px 4px; color: #475569; }"
+    ".bb-newtab-btn:hover { background-color: rgba(37,99,235,0.12); color: #0F172A; }"
+    ".bb-dot { font-size: 8px; margin-right: 5px; }"
     ".dot-personal { color: #2563EB; }"
     ".dot-work     { color: #059669; }"
     ".dot-banking  { color: #D97706; }"
     ".dot-shopping { color: #DB2777; }"
     ".dot-private  { color: #7C3AED; }"
-    ".bb-navbar { background-color: #F8FAFD; padding: 6px 10px; border-bottom: 1px solid #D5E0F0; }"
-    ".bb-icon-btn { background-color: transparent; color: #334155; border: 1px solid transparent; border-radius: 8px; padding: 4px 8px; min-height: 28px; min-width: 28px; font-weight: 600; font-size: 13px; box-shadow: none; }"
-    ".bb-icon-btn:hover { background-color: #E2ECFA; color: #0F172A; border-color: #BFDBFE; }"
-    ".bb-pill-btn { background-color: #EAF2FC; color: #1E40AF; border: 1px solid #BFDBFE; border-radius: 999px; padding: 4px 11px; min-height: 28px; font-size: 12px; font-weight: 600; box-shadow: none; }"
-    ".bb-pill-btn:hover { background-color: #DBEAFE; color: #1E3A8A; border-color: #2563EB; }"
-    ".bb-shields-on { background-color: #DBEAFE; color: #1D4ED8; border-color: #3B82F6; }"
-    ".bb-shields-off { background-color: #FEE2E2; color: #B91C1C; border-color: #F87171; }"
-    ".bb-omnibox-wrap { background-color: #FFFFFF; border: 1.5px solid #CBD8EB; border-radius: 999px; padding: 0px 10px; min-height: 34px; }"
-    ".bb-omnibox-wrap:focus-within { border-color: #2563EB; box-shadow: 0 0 0 2px rgba(37,99,235,0.16); }"
-    ".bb-lock-secure { color: #059669; font-size: 12px; font-weight: 700; margin-right: 4px; }"
-    ".bb-lock-internal { color: #2563EB; font-size: 12px; font-weight: 700; margin-right: 4px; }"
-    ".bb-lock-plain { color: #D97706; font-size: 12px; font-weight: 700; margin-right: 4px; }"
+    ".bb-navbar { background-color: #FFFFFF; padding: 6px 10px; border-bottom: 1px solid #E2E8F0; }"
+    ".bb-icon-btn { background: transparent; color: #334155; border: none; border-radius: 999px; padding: 5px; min-height: 30px; min-width: 30px; box-shadow: none; }"
+    ".bb-icon-btn:hover { background-color: #EFF4FB; color: #0F172A; }"
+    ".bb-shields-on { color: #2563EB; }"
+    ".bb-shields-on:hover { background-color: #DBEAFE; color: #1D4ED8; }"
+    ".bb-shields-off { color: #DC2626; }"
+    ".bb-shields-off:hover { background-color: #FEE2E2; color: #B91C1C; }"
+    ".bb-omnibox-wrap { background-color: #F1F5FA; border: 1.5px solid transparent; border-radius: 999px; padding: 0px 6px 0px 12px; min-height: 34px; }"
+    ".bb-omnibox-wrap:hover { background-color: #E8EFF8; }"
+    ".bb-omnibox-wrap:focus-within { background-color: #FFFFFF; border-color: #2563EB; box-shadow: 0 0 0 2px rgba(37,99,235,0.16); }"
+    ".bb-lock-secure { color: #059669; margin-right: 4px; }"
+    ".bb-lock-internal { color: #64748B; margin-right: 4px; }"
+    ".bb-lock-plain { color: #D97706; margin-right: 4px; }"
     "entry.bb-omnibox { background: transparent; border: none; box-shadow: none; color: #0F172A; font-size: 13.5px; caret-color: #2563EB; padding: 4px 4px; }"
+    ".bb-star-btn { background: transparent; border: none; box-shadow: none; border-radius: 999px; padding: 4px; min-width: 26px; min-height: 26px; color: #64748B; }"
+    ".bb-star-btn:hover { background-color: rgba(15,23,42,0.06); color: #0F172A; }"
     ".bb-star-active { color: #D97706; }"
-    ".bb-bmbar { background-color: #EEF4FC; padding: 4px 12px; border-bottom: 1px solid #D5E0F0; }"
-    ".bb-bm-btn { background-color: #FFFFFF; color: #334155; border: 1px solid #D5E0F0; border-radius: 999px; padding: 2px 10px; min-height: 22px; font-size: 11.5px; box-shadow: none; }"
-    ".bb-bm-btn:hover { background-color: #DBEAFE; color: #1E3A8A; border-color: #3B82F6; }"
-    "progressbar.bb-progress trough { min-height: 2px; background-color: #E2ECFA; border: none; }"
-    "progressbar.bb-progress progress { min-height: 2px; background-image: linear-gradient(90deg, #1D4ED8, #3B82F6, #0EA5E9); border: none; }"
-    ".bb-statusbar { background-color: #E6EEF8; color: #475569; padding: 3px 12px; border-top: 1px solid #CBD8EB; font-size: 11.5px; }"
-    ".bb-sleep-view { background-color: #F4F7FB; color: #334155; }";
+    ".bb-bmbar { background-color: #FFFFFF; padding: 2px 10px 5px 10px; border-bottom: 1px solid #E2E8F0; }"
+    ".bb-bm-btn { background: transparent; color: #475569; border: none; border-radius: 6px; padding: 3px 9px; min-height: 22px; font-size: 12px; font-weight: 500; box-shadow: none; }"
+    ".bb-bm-btn:hover { background-color: #EFF4FB; color: #0F172A; }"
+    "popover.bb-popover { background-color: #FFFFFF; border: 1px solid #D5E0F0; border-radius: 12px; padding: 6px; }"
+    ".bb-menu-item { background: transparent; color: #1E293B; border: none; border-radius: 8px; padding: 7px 12px; font-size: 13px; font-weight: 500; box-shadow: none; }"
+    ".bb-menu-item:hover { background-color: #EFF6FF; color: #1D4ED8; }"
+    "separator.bb-menu-sep { background-color: #E2E8F0; margin: 4px 6px; min-height: 1px; }"
+    "progressbar.bb-progress trough { min-height: 2px; background-color: #FFFFFF; border: none; }"
+    "progressbar.bb-progress progress { min-height: 2px; background-image: linear-gradient(90deg, #1D4ED8, #3B82F6); border: none; }"
+    ".bb-sleep-view { background-color: #F6F8FC; color: #475569; }";
 
 static void bb_apply_theme_css(bool dark) {
     g_host.dark_mode = dark;
@@ -315,12 +328,9 @@ static void bb_apply_perf_profile(bool minimal) {
         }
     }
     if (g_host.mode_btn) {
-        gtk_button_set_label(GTK_BUTTON(g_host.mode_btn), minimal ? "Minimal" : "Full");
-        gtk_widget_set_tooltip_text(
-            g_host.mode_btn,
-            minimal
-                ? "Minimal Mode (Low-RAM 180MB cap, 1m Auto-Sleep) — click for Full Mode"
-                : "Full Mode (600MB cap, Multi-Process, Full Cache) — click for Minimal Mode"
+        gtk_button_set_label(
+            GTK_BUTTON(g_host.mode_btn),
+            minimal ? "Mode: Minimal (Low-RAM)" : "Mode: Full (Full Power)"
         );
     }
 }
@@ -584,11 +594,6 @@ static void on_simple_btn(GtkButton *btn, gpointer d) {
     bb_push_event(kind, g_host.active_tab_id, 0, NULL);
 }
 
-static void on_new_private_btn(GtkButton *btn, gpointer d) {
-    (void)btn; (void)d;
-    bb_push_event(BB_EV_NEW_TAB, 0, 4, NULL);
-}
-
 static void on_bookmark_clicked(GtkButton *btn, gpointer d) {
     (void)btn;
     const char *url = (const char *)d;
@@ -695,6 +700,46 @@ static void on_filter_saved(GObject *source, GAsyncResult *res, gpointer user_da
     }
 }
 
+static GtkWidget *bb_make_menu_btn(const char *label, GCallback cb, gpointer data) {
+    GtkWidget *b = gtk_button_new_with_label(label);
+    gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
+    GtkWidget *child = gtk_bin_get_child(GTK_BIN(b));
+    if (child && GTK_IS_LABEL(child)) {
+        gtk_label_set_xalign(GTK_LABEL(child), 0.0f);
+    }
+    gtk_style_context_add_class(gtk_widget_get_style_context(b), "bb-menu-item");
+    g_signal_connect(b, "clicked", cb, data);
+    return b;
+}
+
+static void on_menu_event_btn(GtkButton *btn, gpointer d) {
+    (void)btn;
+    if (g_host.menu_popover) gtk_popover_popdown(GTK_POPOVER(g_host.menu_popover));
+    int32_t kind = (int32_t)(intptr_t)d;
+    bb_push_event(kind, g_host.active_tab_id, 0, NULL);
+}
+
+static void on_menu_private_btn(GtkButton *btn, gpointer d) {
+    (void)btn; (void)d;
+    if (g_host.menu_popover) gtk_popover_popdown(GTK_POPOVER(g_host.menu_popover));
+    bb_push_event(BB_EV_NEW_TAB, 0, 4, NULL);
+}
+
+static void on_menu_route_btn(GtkButton *btn, gpointer d) {
+    (void)btn;
+    if (g_host.menu_popover) gtk_popover_popdown(GTK_POPOVER(g_host.menu_popover));
+    const char *url = (const char *)d;
+    if (url) bb_push_event(BB_EV_OMNIBOX_SUBMIT, g_host.active_tab_id, 0, url);
+}
+
+static GtkWidget *bb_icon_button(const char *icon_name, const char *tooltip) {
+    GtkWidget *b = gtk_button_new_from_icon_name(icon_name, GTK_ICON_SIZE_MENU);
+    gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(b), "bb-icon-btn");
+    if (tooltip) gtk_widget_set_tooltip_text(b, tooltip);
+    return b;
+}
+
 /* ---------- Public C API (called from Blood extern service WebKitHost) ---------- */
 
 static gboolean on_idle_heartbeat(gpointer d) {
@@ -756,57 +801,51 @@ int32_t bb_wk_init(
     g_host.root_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_container_add(GTK_CONTAINER(g_host.window), g_host.root_vbox);
 
-    /* 1. Top Warm Blue Tab Strip with BBB Shield Emblem */
-    g_host.tab_strip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    /* 1. Top Warm Blue Tab Strip — BBB crest + connected tabs + '+' right next to last tab */
+    g_host.tab_strip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
     gtk_style_context_add_class(gtk_widget_get_style_context(g_host.tab_strip), "bb-tabstrip");
 
-    GdkPixbuf *logo_pb = bb_make_logo_pixbuf(26);
+    GdkPixbuf *logo_pb = bb_make_logo_pixbuf(22);
     if (logo_pb) {
         GtkWidget *logo_img = gtk_image_new_from_pixbuf(logo_pb);
         g_object_unref(logo_pb);
         gtk_style_context_add_class(gtk_widget_get_style_context(logo_img), "bb-brand-badge");
-        gtk_widget_set_tooltip_text(logo_img, "BlueBlood Browser v0.03 (Blood + WebKitGTK)");
+        gtk_widget_set_tooltip_text(logo_img, "BlueBlood Browser v0.04");
         gtk_box_pack_start(GTK_BOX(g_host.tab_strip), logo_img, FALSE, FALSE, 2);
     }
 
     GtkWidget *tab_scroll = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(tab_scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
     gtk_widget_set_hexpand(tab_scroll, TRUE);
-    g_host.tab_list_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-    gtk_container_add(GTK_CONTAINER(tab_scroll), g_host.tab_list_box);
-    gtk_box_pack_start(GTK_BOX(g_host.tab_strip), tab_scroll, TRUE, TRUE, 0);
 
-    g_host.new_tab_btn = gtk_button_new_with_label("+");
-    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.new_tab_btn), "bb-icon-btn");
+    /* Wrapper puts tab_list_box and '+' button side-by-side so '+' ALWAYS sits right beside the last tab */
+    GtkWidget *tab_track = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    g_host.tab_list_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    gtk_box_pack_start(GTK_BOX(tab_track), g_host.tab_list_box, FALSE, FALSE, 0);
+
+    g_host.new_tab_btn = gtk_button_new_from_icon_name("tab-new-symbolic", GTK_ICON_SIZE_MENU);
+    gtk_button_set_relief(GTK_BUTTON(g_host.new_tab_btn), GTK_RELIEF_NONE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.new_tab_btn), "bb-newtab-btn");
     gtk_widget_set_tooltip_text(g_host.new_tab_btn, "New Tab (Ctrl+T)");
     g_signal_connect(g_host.new_tab_btn, "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)BB_EV_NEW_TAB);
-    gtk_box_pack_start(GTK_BOX(g_host.tab_strip), g_host.new_tab_btn, FALSE, FALSE, 2);
+    gtk_box_pack_start(GTK_BOX(tab_track), g_host.new_tab_btn, FALSE, FALSE, 0);
 
-    g_host.private_btn = gtk_button_new_with_label("Private");
-    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.private_btn), "bb-pill-btn");
-    gtk_widget_set_tooltip_text(g_host.private_btn, "New Ephemeral Private Tab (Ctrl+Shift+N)");
-    g_signal_connect(g_host.private_btn, "clicked", G_CALLBACK(on_new_private_btn), NULL);
-    gtk_box_pack_end(GTK_BOX(g_host.tab_strip), g_host.private_btn, FALSE, FALSE, 2);
-
+    gtk_container_add(GTK_CONTAINER(tab_scroll), tab_track);
+    gtk_box_pack_start(GTK_BOX(g_host.tab_strip), tab_scroll, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(g_host.root_vbox), g_host.tab_strip, FALSE, FALSE, 0);
 
-    /* 2. Navigation Bar + Capsule Omnibox */
-    g_host.nav_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    /* 2. Minimal Navigation Bar + Unified Capsule Omnibox + Shields Icon + Menu Popover */
+    g_host.nav_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     gtk_style_context_add_class(gtk_widget_get_style_context(g_host.nav_bar), "bb-navbar");
 
-    g_host.back_btn = gtk_button_new_with_label("<");
-    g_host.fwd_btn = gtk_button_new_with_label(">");
-    g_host.reload_btn = gtk_button_new_with_label("R");
-    g_host.home_btn = gtk_button_new_with_label("H");
-    gtk_widget_set_tooltip_text(g_host.back_btn, "Back (Alt+Left)");
-    gtk_widget_set_tooltip_text(g_host.fwd_btn, "Forward (Alt+Right)");
-    gtk_widget_set_tooltip_text(g_host.reload_btn, "Reload (Ctrl+R)");
-    gtk_widget_set_tooltip_text(g_host.home_btn, "Home (Alt+Home)");
+    g_host.back_btn = bb_icon_button("go-previous-symbolic", "Back (Alt+Left)");
+    g_host.fwd_btn = bb_icon_button("go-next-symbolic", "Forward (Alt+Right)");
+    g_host.reload_btn = bb_icon_button("view-refresh-symbolic", "Reload (Ctrl+R)");
+    g_host.home_btn = bb_icon_button("go-home-symbolic", "Home (Alt+Home)");
 
     GtkWidget *nav_btns[4] = { g_host.back_btn, g_host.fwd_btn, g_host.reload_btn, g_host.home_btn };
     int32_t nav_evs[4] = { BB_EV_BACK, BB_EV_FORWARD, BB_EV_RELOAD, BB_EV_HOME };
     for (int i = 0; i < 4; i++) {
-        gtk_style_context_add_class(gtk_widget_get_style_context(nav_btns[i]), "bb-icon-btn");
         g_signal_connect(nav_btns[i], "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)nav_evs[i]);
         gtk_box_pack_start(GTK_BOX(g_host.nav_bar), nav_btns[i], FALSE, FALSE, 0);
     }
@@ -815,59 +854,89 @@ int32_t bb_wk_init(
     gtk_style_context_add_class(gtk_widget_get_style_context(omni_wrap), "bb-omnibox-wrap");
     gtk_widget_set_hexpand(omni_wrap, TRUE);
 
-    g_host.lock_label = gtk_label_new("BBB");
-    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.lock_label), "bb-lock-internal");
-    gtk_box_pack_start(GTK_BOX(omni_wrap), g_host.lock_label, FALSE, FALSE, 2);
+    g_host.lock_icon = gtk_image_new_from_icon_name("system-search-symbolic", GTK_ICON_SIZE_MENU);
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.lock_icon), "bb-lock-internal");
+    gtk_box_pack_start(GTK_BOX(omni_wrap), g_host.lock_icon, FALSE, FALSE, 0);
 
     g_host.omnibox = gtk_entry_new();
     gtk_style_context_add_class(gtk_widget_get_style_context(g_host.omnibox), "bb-omnibox");
-    gtk_entry_set_placeholder_text(GTK_ENTRY(g_host.omnibox), "Search with Google or enter web address...");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(g_host.omnibox), "Search Google or type a URL");
     g_signal_connect(g_host.omnibox, "activate", G_CALLBACK(on_omnibox_activate), NULL);
     gtk_box_pack_start(GTK_BOX(omni_wrap), g_host.omnibox, TRUE, TRUE, 0);
 
-    g_host.star_btn = gtk_button_new_with_label("*");
-    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.star_btn), "bb-icon-btn");
+    g_host.star_btn = gtk_button_new();
+    gtk_button_set_relief(GTK_BUTTON(g_host.star_btn), GTK_RELIEF_NONE);
+    g_host.star_icon = gtk_image_new_from_icon_name("non-starred-symbolic", GTK_ICON_SIZE_MENU);
+    gtk_container_add(GTK_CONTAINER(g_host.star_btn), g_host.star_icon);
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.star_btn), "bb-star-btn");
     gtk_widget_set_tooltip_text(g_host.star_btn, "Bookmark Page (Ctrl+D)");
     g_signal_connect(g_host.star_btn, "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)BB_EV_TOGGLE_BOOKMARK);
     gtk_box_pack_end(GTK_BOX(omni_wrap), g_host.star_btn, FALSE, FALSE, 0);
 
-    gtk_box_pack_start(GTK_BOX(g_host.nav_bar), omni_wrap, TRUE, TRUE, 4);
+    gtk_box_pack_start(GTK_BOX(g_host.nav_bar), omni_wrap, TRUE, TRUE, 6);
 
-    g_host.shields_btn = gtk_button_new_with_label("Shields ON");
-    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.shields_btn), "bb-pill-btn");
+    /* Right side: ONLY Shields icon + clean ☰ Menu popover */
+    g_host.shields_btn = bb_icon_button("security-high-symbolic", "BlueBlood Shields: ON (Ad & Tracker Blocker)");
     gtk_style_context_add_class(gtk_widget_get_style_context(g_host.shields_btn), "bb-shields-on");
-    gtk_widget_set_tooltip_text(g_host.shields_btn, "Toggle BlueBlood Ad & Tracker Shields");
     g_signal_connect(g_host.shields_btn, "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)BB_EV_TOGGLE_SHIELDS);
     gtk_box_pack_start(GTK_BOX(g_host.nav_bar), g_host.shields_btn, FALSE, FALSE, 0);
 
-    g_host.mode_btn = gtk_button_new_with_label(minimal_mode ? "Minimal" : "Full");
-    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.mode_btn), "bb-pill-btn");
-    gtk_widget_set_tooltip_text(g_host.mode_btn, "Switch Minimal (Low-RAM) / Full (Full Power) Mode");
-    g_signal_connect(g_host.mode_btn, "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)BB_EV_TOGGLE_PERF);
-    gtk_box_pack_start(GTK_BOX(g_host.nav_bar), g_host.mode_btn, FALSE, FALSE, 0);
+    g_host.menu_btn = gtk_menu_button_new();
+    gtk_button_set_relief(GTK_BUTTON(g_host.menu_btn), GTK_RELIEF_NONE);
+    gtk_container_add(
+        GTK_CONTAINER(g_host.menu_btn),
+        gtk_image_new_from_icon_name("open-menu-symbolic", GTK_ICON_SIZE_MENU)
+    );
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.menu_btn), "bb-icon-btn");
+    gtk_widget_set_tooltip_text(g_host.menu_btn, "Menu");
 
-    g_host.search_btn = gtk_button_new_with_label("Google");
-    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.search_btn), "bb-pill-btn");
-    gtk_widget_set_tooltip_text(g_host.search_btn, "Cycle Search Engine (Google / DuckDuckGo / Wikipedia)");
-    g_signal_connect(g_host.search_btn, "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)BB_EV_CYCLE_SEARCH);
-    gtk_box_pack_start(GTK_BOX(g_host.nav_bar), g_host.search_btn, FALSE, FALSE, 0);
+    g_host.menu_popover = gtk_popover_new(g_host.menu_btn);
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.menu_popover), "bb-popover");
+    GtkWidget *m_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_widget_set_size_request(m_box, 230, -1);
 
-    g_host.sleep_btn = gtk_button_new_with_label("Sleep BG");
-    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.sleep_btn), "bb-pill-btn");
-    gtk_widget_set_tooltip_text(g_host.sleep_btn, "Sleep Background Tabs to Reclaim RAM");
-    g_signal_connect(g_host.sleep_btn, "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)BB_EV_SLEEP_BG);
-    gtk_box_pack_start(GTK_BOX(g_host.nav_bar), g_host.sleep_btn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(m_box), bb_make_menu_btn("New Tab (Ctrl+T)", G_CALLBACK(on_menu_event_btn), (gpointer)(intptr_t)BB_EV_NEW_TAB), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(m_box), bb_make_menu_btn("New Private Tab (Ctrl+Shift+N)", G_CALLBACK(on_menu_private_btn), NULL), FALSE, FALSE, 0);
 
-    g_host.theme_btn = gtk_button_new_with_label(dark_mode ? "Light" : "Dark");
-    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.theme_btn), "bb-pill-btn");
-    gtk_widget_set_tooltip_text(g_host.theme_btn, "Switch Sapphire Dark / Warm Porcelain Light");
-    g_signal_connect(g_host.theme_btn, "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)BB_EV_TOGGLE_THEME);
-    gtk_box_pack_start(GTK_BOX(g_host.nav_bar), g_host.theme_btn, FALSE, FALSE, 0);
+    GtkWidget *sep1 = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_style_context_add_class(gtk_widget_get_style_context(sep1), "bb-menu-sep");
+    gtk_box_pack_start(GTK_BOX(m_box), sep1, FALSE, FALSE, 2);
+
+    g_host.mode_btn = bb_make_menu_btn(
+        minimal_mode ? "Mode: Minimal (Low-RAM)" : "Mode: Full (Full Power)",
+        G_CALLBACK(on_menu_event_btn),
+        (gpointer)(intptr_t)BB_EV_TOGGLE_PERF
+    );
+    g_host.search_btn = bb_make_menu_btn("Search: Google", G_CALLBACK(on_menu_event_btn), (gpointer)(intptr_t)BB_EV_CYCLE_SEARCH);
+    g_host.theme_btn = bb_make_menu_btn(
+        dark_mode ? "Palette: Switch to Light" : "Palette: Switch to Dark",
+        G_CALLBACK(on_menu_event_btn),
+        (gpointer)(intptr_t)BB_EV_TOGGLE_THEME
+    );
+    gtk_box_pack_start(GTK_BOX(m_box), g_host.mode_btn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(m_box), g_host.search_btn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(m_box), g_host.theme_btn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(m_box), bb_make_menu_btn("Sleep Background Tabs", G_CALLBACK(on_menu_event_btn), (gpointer)(intptr_t)BB_EV_SLEEP_BG), FALSE, FALSE, 0);
+
+    GtkWidget *sep2 = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_style_context_add_class(gtk_widget_get_style_context(sep2), "bb-menu-sep");
+    gtk_box_pack_start(GTK_BOX(m_box), sep2, FALSE, FALSE, 2);
+
+    gtk_box_pack_start(GTK_BOX(m_box), bb_make_menu_btn("History", G_CALLBACK(on_menu_route_btn), (gpointer)"blood://history"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(m_box), bb_make_menu_btn("Bookmarks", G_CALLBACK(on_menu_route_btn), (gpointer)"blood://bookmarks"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(m_box), bb_make_menu_btn("RAM Profiler", G_CALLBACK(on_menu_route_btn), (gpointer)"blood://memory"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(m_box), bb_make_menu_btn("Settings", G_CALLBACK(on_menu_route_btn), (gpointer)"blood://settings"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(m_box), bb_make_menu_btn("Keyboard Shortcuts", G_CALLBACK(on_menu_route_btn), (gpointer)"blood://shortcuts"), FALSE, FALSE, 0);
+
+    gtk_widget_show_all(m_box);
+    gtk_container_add(GTK_CONTAINER(g_host.menu_popover), m_box);
+    gtk_menu_button_set_popover(GTK_MENU_BUTTON(g_host.menu_btn), g_host.menu_popover);
+    gtk_box_pack_start(GTK_BOX(g_host.nav_bar), g_host.menu_btn, FALSE, FALSE, 0);
 
     gtk_box_pack_start(GTK_BOX(g_host.root_vbox), g_host.nav_bar, FALSE, FALSE, 0);
 
-    /* 3. Bookmarks Bar */
-    g_host.bm_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    /* 3. Whisper-Quiet Flat Bookmarks Bar */
+    g_host.bm_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
     gtk_style_context_add_class(gtk_widget_get_style_context(g_host.bm_bar), "bb-bmbar");
     gtk_box_pack_start(GTK_BOX(g_host.root_vbox), g_host.bm_bar, FALSE, FALSE, 0);
 
@@ -876,24 +945,12 @@ int32_t bb_wk_init(
     gtk_style_context_add_class(gtk_widget_get_style_context(g_host.progress_bar), "bb-progress");
     gtk_box_pack_start(GTK_BOX(g_host.root_vbox), g_host.progress_bar, FALSE, FALSE, 0);
 
-    /* 5. Multi-tab WebKitWebView Viewport Stack */
+    /* 5. Full-Bleed Multi-Tab WebKitWebView Viewport (no clunky status bar) */
     g_host.web_stack = gtk_stack_new();
     gtk_stack_set_transition_type(GTK_STACK(g_host.web_stack), GTK_STACK_TRANSITION_TYPE_NONE);
     gtk_widget_set_hexpand(g_host.web_stack, TRUE);
     gtk_widget_set_vexpand(g_host.web_stack, TRUE);
     gtk_box_pack_start(GTK_BOX(g_host.root_vbox), g_host.web_stack, TRUE, TRUE, 0);
-
-    /* 6. Status Bar */
-    g_host.status_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.status_bar), "bb-statusbar");
-    g_host.status_left = gtk_label_new("BlueBlood v0.03 — Blood Core + Native WebKitGTK");
-    gtk_label_set_xalign(GTK_LABEL(g_host.status_left), 0.0f);
-    gtk_label_set_ellipsize(GTK_LABEL(g_host.status_left), PANGO_ELLIPSIZE_END);
-    g_host.status_right = gtk_label_new("1 tab | Auto-Sleep Ready");
-    gtk_label_set_xalign(GTK_LABEL(g_host.status_right), 1.0f);
-    gtk_box_pack_start(GTK_BOX(g_host.status_bar), g_host.status_left, TRUE, TRUE, 0);
-    gtk_box_pack_end(GTK_BOX(g_host.status_bar), g_host.status_right, FALSE, FALSE, 0);
-    gtk_box_pack_end(GTK_BOX(g_host.root_vbox), g_host.status_bar, FALSE, FALSE, 0);
 
     gtk_widget_show_all(g_host.window);
     gtk_widget_hide(g_host.progress_bar);
@@ -932,7 +989,8 @@ int32_t bb_wk_create_tab(uint64_t tab_id, int32_t container, bool is_private) {
     gtk_container_add(GTK_CONTAINER(slot->tab_btn), btn_inner);
     g_signal_connect(slot->tab_btn, "clicked", G_CALLBACK(on_tab_clicked), (gpointer)(uintptr_t)tab_id);
 
-    slot->close_btn = gtk_button_new_with_label("x");
+    slot->close_btn = gtk_button_new_from_icon_name("window-close-symbolic", GTK_ICON_SIZE_MENU);
+    gtk_button_set_relief(GTK_BUTTON(slot->close_btn), GTK_RELIEF_NONE);
     gtk_style_context_add_class(gtk_widget_get_style_context(slot->close_btn), "bb-tab-close");
     g_signal_connect(slot->close_btn, "clicked", G_CALLBACK(on_tab_close_clicked), (gpointer)(uintptr_t)tab_id);
 
@@ -1088,27 +1146,27 @@ int32_t bb_wk_set_omnibox(
     }
     g_host.updating_omnibox = false;
 
-    GtkStyleContext *lsc = gtk_widget_get_style_context(g_host.lock_label);
+    GtkStyleContext *lsc = gtk_widget_get_style_context(g_host.lock_icon);
     gtk_style_context_remove_class(lsc, "bb-lock-secure");
     gtk_style_context_remove_class(lsc, "bb-lock-internal");
     gtk_style_context_remove_class(lsc, "bb-lock-plain");
     if (security_mode == 1) {
-        gtk_label_set_text(GTK_LABEL(g_host.lock_label), "HTTPS");
+        gtk_image_set_from_icon_name(GTK_IMAGE(g_host.lock_icon), "channel-secure-symbolic", GTK_ICON_SIZE_MENU);
         gtk_style_context_add_class(lsc, "bb-lock-secure");
     } else if (security_mode == 2) {
-        gtk_label_set_text(GTK_LABEL(g_host.lock_label), "HTTP");
+        gtk_image_set_from_icon_name(GTK_IMAGE(g_host.lock_icon), "dialog-warning-symbolic", GTK_ICON_SIZE_MENU);
         gtk_style_context_add_class(lsc, "bb-lock-plain");
     } else {
-        gtk_label_set_text(GTK_LABEL(g_host.lock_label), url_len == 0 ? "Web" : "BBB");
+        gtk_image_set_from_icon_name(GTK_IMAGE(g_host.lock_icon), "system-search-symbolic", GTK_ICON_SIZE_MENU);
         gtk_style_context_add_class(lsc, "bb-lock-internal");
     }
 
     GtkStyleContext *ssc = gtk_widget_get_style_context(g_host.star_btn);
     if (is_bookmarked) {
-        gtk_button_set_label(GTK_BUTTON(g_host.star_btn), "★");
+        gtk_image_set_from_icon_name(GTK_IMAGE(g_host.star_icon), "starred-symbolic", GTK_ICON_SIZE_MENU);
         gtk_style_context_add_class(ssc, "bb-star-active");
     } else {
-        gtk_button_set_label(GTK_BUTTON(g_host.star_btn), "☆");
+        gtk_image_set_from_icon_name(GTK_IMAGE(g_host.star_icon), "non-starred-symbolic", GTK_ICON_SIZE_MENU);
         gtk_style_context_remove_class(ssc, "bb-star-active");
     }
 
@@ -1126,23 +1184,23 @@ int32_t bb_wk_set_chrome(
     const uint8_t *left_ptr, size_t left_len,
     const uint8_t *right_ptr, size_t right_len
 ) {
+    (void)left_ptr; (void)left_len; (void)right_ptr; (void)right_len;
     if (!g_host.initialized) return -1;
     if (dark_mode != g_host.dark_mode) {
         bb_apply_theme_css(dark_mode);
     }
-    gtk_button_set_label(GTK_BUTTON(g_host.theme_btn), dark_mode ? "Light" : "Dark");
+    gtk_button_set_label(
+        GTK_BUTTON(g_host.theme_btn),
+        dark_mode ? "Palette: Switch to Light" : "Palette: Switch to Dark"
+    );
 
-    char sh_buf[48];
+    char sh_tip[96];
     if (shields_up) {
-        if (shields_blocked > 0) {
-            snprintf(sh_buf, sizeof(sh_buf), "Shields %llu", (unsigned long long)shields_blocked);
-        } else {
-            snprintf(sh_buf, sizeof(sh_buf), "Shields ON");
-        }
+        snprintf(sh_tip, sizeof(sh_tip), "BlueBlood Shields: ON (%llu blocked)", (unsigned long long)shields_blocked);
     } else {
-        snprintf(sh_buf, sizeof(sh_buf), "Shields OFF");
+        snprintf(sh_tip, sizeof(sh_tip), "BlueBlood Shields: OFF (click to enable)");
     }
-    gtk_button_set_label(GTK_BUTTON(g_host.shields_btn), sh_buf);
+    gtk_widget_set_tooltip_text(g_host.shields_btn, sh_tip);
     GtkStyleContext *sh_sc = gtk_widget_get_style_context(g_host.shields_btn);
     if (shields_up) {
         gtk_style_context_add_class(sh_sc, "bb-shields-on");
@@ -1154,17 +1212,14 @@ int32_t bb_wk_set_chrome(
 
     char *search = bb_dup_slice(search_ptr, search_len);
     if (search) {
-        gtk_button_set_label(GTK_BUTTON(g_host.search_btn), search);
+        char se_buf[64];
+        snprintf(se_buf, sizeof(se_buf), "Search: %s", search);
+        gtk_button_set_label(GTK_BUTTON(g_host.search_btn), se_buf);
         free(search);
     }
 
     if (show_bookmarks) gtk_widget_show(g_host.bm_bar);
     else gtk_widget_hide(g_host.bm_bar);
-
-    char *sl = bb_dup_slice(left_ptr, left_len);
-    char *sr = bb_dup_slice(right_ptr, right_len);
-    if (sl) { gtk_label_set_text(GTK_LABEL(g_host.status_left), sl); free(sl); }
-    if (sr) { gtk_label_set_text(GTK_LABEL(g_host.status_right), sr); free(sr); }
     return 0;
 }
 

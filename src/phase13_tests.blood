@@ -31,7 +31,7 @@ test "ShieldsBlocker compiles native WebKitUserContentFilterStore JSON rules wit
 test "internal_html renders Warm Blue BBB NewTab, Memory, Shields, History, Bookmarks, Settings, Shortcuts, and About" {
     let s = blue_blood.shell.BrowserState.new()
     let newtab = blue_blood.engine.internal_html.render_internal_page(.NewTab, s)
-    assert newtab.contains("BlueBlood Browser")
+    assert newtab.contains("BlueBlood")
     assert newtab.contains("Google")
     assert newtab.contains("youtube.com")
     assert newtab.contains("bb-action://search?q=")
