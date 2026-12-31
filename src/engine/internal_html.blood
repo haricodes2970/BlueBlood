@@ -305,6 +305,34 @@ priv fn render_about(s: blue_blood.shell.BrowserState) -> str {
     page_shell("About BlueBlood v0.04", s.dark_mode, "", b.to_str() ?? "")
 }
 
+/// Source content type displayed inside the Top-Bar Agent Mode view.
+@derive(Copy, Eq, Show)
+pub enum AgentViewKind {
+    Markdown
+    YouTubeTranscript
+}
+
+/// Render the Top-Bar Agent Mode view (clean low-token Markdown or YouTube Transcript for AI).
+pub fn render_agent_view(url: str, markdown_text: str, kind: AgentViewKind, dark: bool) -> str {
+    let esc_u = html_escape(url)
+    let esc_md = html_escape(markdown_text)
+    let approx_tokens = (markdown_text.len() + 3) / 4
+    let badge = match kind {
+        .YouTubeTranscript => "Agent Mode — YouTube Transcript"
+        .Markdown => "Agent Mode — Clean Markdown"
+    }
+    let b = std.bytes.Bytes.with_capacity(markdown_text.len() + 1024)
+    b.push_bytes("<div class='card'><div style='display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px'>")
+    b.push_bytes("<div><h2>$badge</h2><p class='sub'>$esc_u &middot; ~$approx_tokens tokens (${markdown_text.len()} B)</p></div>")
+    b.push_bytes("<div style='display:flex;gap:8px'>")
+    b.push_bytes("<button class='btn' onclick=\"navigator.clipboard.writeText(document.getElementById('bb-md').innerText);this.innerText='Copied!';\">Copy for AI</button>")
+    b.push_bytes("<a class='btn btn-ghost' href='bb-action://toggle-agent'>Back to Human View</a>")
+    b.push_bytes("</div></div>")
+    b.push_bytes("<pre id='bb-md' style='white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;line-height:1.55;padding:14px;border-radius:12px;background:rgba(0,0,0,0.16);overflow-x:auto'>$esc_md</pre>")
+    b.push_bytes("</div>")
+    page_shell("Agent Mode — BlueBlood", dark, "", b.to_str() ?? "")
+}
+
 /// Render any `blood://` internal route to Warm Blue HTML directly from Blood's `BrowserState`.
 pub fn render_internal_page(
     route: blue_blood.url_util.InternalRoute,

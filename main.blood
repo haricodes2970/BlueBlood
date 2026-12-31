@@ -265,6 +265,25 @@ pub fn main() -> u8 {
                     std.sys.IoError { .. } => 1
                 }
             }
+            if first == "mcp" {
+                return try {
+                    blue_blood.cli.mcp_server.run_mcp_stdio()?
+                } catch {
+                    std.sys.IoError { .. } => 0
+                }
+            }
+            if first == "open" && args.len() > 1 {
+                let u_bytes: [u8] = args[1]
+                if blue_blood.engine.webkit_ffi.WebKitHost.ipc_send_open(u_bytes) == 0 {
+                    return 0
+                }
+                let state = blue_blood.shell.BrowserState.with_initial_url(args[1])
+                state.attach_profile_db(blue_blood.storage.db.default_profile_db_path())
+                return blue_blood.engine.webkit_host.run_hybrid_window(
+                    move state,
+                    blue_blood.storage.db.default_profile_dir(),
+                )
+            }
             if first == "--smoke" {
                 return try {
                     run_cli_smoke()?

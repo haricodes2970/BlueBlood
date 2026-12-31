@@ -1,0 +1,240 @@
+namespace blue_blood.cli.mcp_server
+
+priv fn find_sub(hay: str, needle: str, start: u64) -> Option<u64> {
+    let n = hay.len()
+    let m = needle.len()
+    if m == 0 || start + m > n {
+        return .None
+    }
+    let last = n - m
+    loop (i: u64 = start) {
+        if i > last { break .None }
+        let ok: bool = loop (j: u64 = 0) {
+            if j >= m { break true }
+            if hay.byte(i + j) != needle.byte(j) { break false }
+            continue(j + 1)
+        }
+        if ok { break .Some(i) }
+        continue(i + 1)
+    }
+}
+
+/// Extract a JSON string value for key `"key":"value"` (handles escaped quotes/backslashes).
+pub fn json_get_str(json: str, key: str) -> Option<str> {
+    let pat = "\"$key\""
+    let .Some(kp) = find_sub(json, pat, 0) else {
+        return .None
+    }
+    let .Some(colon) = find_sub(json, ":", kp + pat.len()) else {
+        return .None
+    }
+    let p: u64 = loop (i: u64 = colon + 1) {
+        if i >= json.len() { break i }
+        let b = json.byte(i)
+        if b != ' ' && b != '\t' && b != '\r' && b != '\n' { break i }
+        continue(i + 1)
+    }
+    if p >= json.len() || json.byte(p) != '"' {
+        return .None
+    }
+    let out = std.bytes.Bytes.with_capacity(64)
+    let i: u64 = p + 1
+    while i < json.len() {
+        let b = json.byte(i)
+        if b == '"' {
+            return .Some(out.to_str() ?? "")
+        }
+        if b == '\\' && i + 1 < json.len() {
+            let nxt = json.byte(i + 1)
+            if nxt == 'n' {
+                out.push_byte('\n')
+            } else if nxt == 't' {
+                out.push_byte('\t')
+            } else {
+                out.push_byte(nxt)
+            }
+            i += 2
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    .None
+}
+
+/// Extract a JSON-RPC `id` token (integer or quoted string) verbatim for echoing back.
+pub fn json_get_id_raw(json: str) -> str {
+    let .Some(kp) = find_sub(json, "\"id\"", 0) else {
+        return "null"
+    }
+    let .Some(colon) = find_sub(json, ":", kp + 4) else {
+        return "null"
+    }
+    let start: u64 = loop (i: u64 = colon + 1) {
+        if i >= json.len() { break i }
+        let b = json.byte(i)
+        if b != ' ' && b != '\t' { break i }
+        continue(i + 1)
+    }
+    if start >= json.len() {
+        return "null"
+    }
+    if json.byte(start) == '"' {
+        let end: u64 = loop (i: u64 = start + 1) {
+            if i >= json.len() { break i }
+            if json.byte(i) == '"' && json.byte(i - 1) != '\\' { break i + 1 }
+            continue(i + 1)
+        }
+        return json[start..end].clone()
+    }
+    let end: u64 = loop (i: u64 = start) {
+        if i >= json.len() { break i }
+        let b = json.byte(i)
+        if b == ',' || b == '}' || b == ' ' || b == '\r' || b == '\n' { break i }
+        continue(i + 1)
+    }
+    if end > start { json[start..end].clone() } else { "null" }
+}
+
+priv fn mcp_tool_result(id_raw: str, text: str, is_error: bool) -> str {
+    let esc = blue_blood.cli.agent_cli.json_escape(text)
+    let err_flag = if is_error { ",\"isError\":true" } else { "" }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"$esc\"}]$err_flag}}"
+}
+
+/// Handle a single JSON-RPC 2.0 MCP request line; returns `Option<str>` response (`None` for notifications).
+pub fn handle_mcp_request(line: str) -> Option<str> needs {
+    http.Client,
+    blue_blood.engine.webkit_ffi.WebKitHost,
+} {
+    let clean = line.trim()
+    if clean.is_empty() {
+        return .None
+    }
+    let .Some(method) = json_get_str(clean, "method") else {
+        return .None
+    }
+    if method.starts_with("notifications/") {
+        return .None
+    }
+    let id_raw = json_get_id_raw(clean)
+
+    if method == "initialize" {
+        return .Some(
+            "{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"blueblood\",\"version\":\"0.0.4\"}}}",
+        )
+    }
+
+    if method == "tools/list" {
+        let tools_json = "{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":{\"tools\":["
+            // 1. bb_read_markdown
+        let b = std.bytes.Bytes.with_capacity(1536)
+        b.push_bytes(tools_json)
+        b.push_bytes("{\"name\":\"bb_read_markdown\",\"description\":\"Fetch any web page in Pure Blood (~20MB, zero GTK) and return clean, low-token Markdown.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\",\"description\":\"URL to read\"}},\"required\":[\"url\"]}},")
+        b.push_bytes("{\"name\":\"bb_extract_links\",\"description\":\"Extract structured JSON links from a web page in Pure Blood.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"}},\"required\":[\"url\"]}},")
+        b.push_bytes("{\"name\":\"bb_search\",\"description\":\"Search the web cleanly without API keys and return ranked results.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"}},\"required\":[\"query\"]}},")
+        b.push_bytes("{\"name\":\"bb_yt_transcript\",\"description\":\"Extract a YouTube video transcript directly in Pure Blood so AI can read videos without watching them.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\",\"description\":\"YouTube URL or 11-char video ID\"}},\"required\":[\"url\"]}},")
+        b.push_bytes("{\"name\":\"bb_open_in_gui\",\"description\":\"Open a URL or play a YouTube video inside the running BlueBlood desktop browser window.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"}},\"required\":[\"url\"]}}")
+        b.push_bytes("]}}")
+        return .Some(b.to_str() ?? "{}")
+    }
+
+    if method == "tools/call" {
+        let .Some(tool_name) = json_get_str(clean, "name") else {
+            return .Some(mcp_tool_result(id_raw, "missing tool name", true))
+        }
+        if tool_name == "bb_read_markdown" {
+            let .Some(u) = json_get_str(clean, "url") else {
+                return .Some(mcp_tool_result(id_raw, "missing url argument", true))
+            }
+            return match blue_blood.cli.agent_cli.fetch_markdown(u) {
+                .Ok(t) => .Some(mcp_tool_result(id_raw, t, false))
+                .Err(e) => .Some(mcp_tool_result(id_raw, e, true))
+            }
+        }
+        if tool_name == "bb_extract_links" {
+            let .Some(u) = json_get_str(clean, "url") else {
+                return .Some(mcp_tool_result(id_raw, "missing url argument", true))
+            }
+            return match blue_blood.cli.agent_cli.fetch_links_json(u) {
+                .Ok(t) => .Some(mcp_tool_result(id_raw, t, false))
+                .Err(e) => .Some(mcp_tool_result(id_raw, e, true))
+            }
+        }
+        if tool_name == "bb_search" {
+            let .Some(q) = json_get_str(clean, "query") else {
+                return .Some(mcp_tool_result(id_raw, "missing query argument", true))
+            }
+            return match blue_blood.cli.agent_cli.fetch_search_results(q, false) {
+                .Ok(t) => .Some(mcp_tool_result(id_raw, t, false))
+                .Err(e) => .Some(mcp_tool_result(id_raw, e, true))
+            }
+        }
+        if tool_name == "bb_yt_transcript" {
+            let .Some(u) = json_get_str(clean, "url") else {
+                return .Some(mcp_tool_result(id_raw, "missing url argument", true))
+            }
+            return match blue_blood.cli.agent_cli.fetch_youtube_transcript(u, true) {
+                .Ok(t) => .Some(mcp_tool_result(id_raw, t, false))
+                .Err(e) => .Some(mcp_tool_result(id_raw, e, true))
+            }
+        }
+        if tool_name == "bb_open_in_gui" {
+            let .Some(u) = json_get_str(clean, "url") else {
+                return .Some(mcp_tool_result(id_raw, "missing url argument", true))
+            }
+            let u_bytes: [u8] = u
+            let rc = blue_blood.engine.webkit_ffi.WebKitHost.ipc_send_open(u_bytes)
+            if rc == 0 {
+                return .Some(mcp_tool_result(id_raw, "Opened $u in running BlueBlood GUI window.", false))
+            }
+            return .Some(mcp_tool_result(id_raw, "BlueBlood GUI is not running (launch 'blueblood' first to hand off tabs).", true))
+        }
+        return .Some(mcp_tool_result(id_raw, "unknown tool: $tool_name", true))
+    }
+
+    .Some("{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}")
+}
+
+/// Run the Pure-Blood MCP server over newline-delimited JSON-RPC 2.0 stdin/stdout.
+pub fn run_mcp_stdio() -> u8 needs {
+    std.sys.Stdio,
+    http.Client,
+    blue_blood.engine.webkit_ffi.WebKitHost,
+} fails { std.sys.IoError } {
+    let pending = std.bytes.Bytes.with_capacity(4096)
+    let chunk = std.bytes.Bytes.with_capacity(4096)
+    while true {
+        chunk.clear()
+        let n = std.sys.Stdio.read_in(mut chunk)?
+        if n == 0 {
+            break
+        }
+        pending.push_bytes(chunk.view_of())
+        while true {
+            let view = pending.view_of()
+            let nl_ix: Option<u64> = loop (i: u64 = 0) {
+                if i >= view.len() { break .None }
+                if view[i] == '\n' { break .Some(i) }
+                continue(i + 1)
+            }
+            let .Some(nl) = nl_ix else {
+                break
+            }
+            let line_buf = std.bytes.Bytes.with_capacity(nl)
+            line_buf.push_bytes(view[0..nl])
+            let line = line_buf.to_str() ?? ""
+
+            let rest = std.bytes.Bytes.with_capacity(view.len() - nl)
+            if nl + 1 < view.len() {
+                rest.push_bytes(view[(nl + 1)..view.len()])
+            }
+            pending = move rest
+
+            if handle_mcp_request(line) is .Some(resp) {
+                std.sys.Stdio.write_out("$resp\n")?
+            }
+        }
+    }
+    0
+}

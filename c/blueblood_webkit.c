@@ -17,6 +17,10 @@
 #include <string.h>
 #include <stdio.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include <fcntl.h>
 
 /* Event kind constants shared with src/engine/webkit_ffi.blood */
 enum {
@@ -44,7 +48,8 @@ enum {
     BB_EV_ZOOM_DELTA      = 21,
     BB_EV_REOPEN_CLOSED   = 22,
     BB_EV_DOWNLOAD_EVENT  = 23,
-    BB_EV_TOGGLE_PERF     = 24
+    BB_EV_TOGGLE_PERF     = 24,
+    BB_EV_TOGGLE_AGENT    = 25
 };
 
 #define BB_MAX_EVENTS 256
@@ -97,6 +102,7 @@ typedef struct {
     GtkWidget        *omnibox;
     GtkWidget        *star_btn;
     GtkWidget        *star_icon;
+    GtkWidget        *agent_btn;
     GtkWidget        *shields_btn;
     GtkWidget        *menu_btn;
     GtkWidget        *menu_popover;
@@ -106,6 +112,9 @@ typedef struct {
     GtkWidget        *bm_bar;
     GtkWidget        *progress_bar;
     GtkWidget        *web_stack;
+    int               ipc_fd;
+    guint             ipc_watch_id;
+    char              ipc_path[256];
 
     WebKitWebContext             *contexts[BB_CONTAINERS];
     WebKitUserContentFilterStore *filter_store;
@@ -641,6 +650,10 @@ static gboolean on_window_key_press(GtkWidget *w, GdkEventKey *ev, gpointer d) {
         bb_push_event(BB_EV_TOGGLE_DEVTOOLS, g_host.active_tab_id, 0, NULL);
         return TRUE;
     }
+    if (ctrl && shift && (ev->keyval == GDK_KEY_A || ev->keyval == GDK_KEY_a)) {
+        bb_push_event(BB_EV_TOGGLE_AGENT, g_host.active_tab_id, 0, NULL);
+        return TRUE;
+    }
     if (ctrl && (ev->keyval == GDK_KEY_plus || ev->keyval == GDK_KEY_equal)) {
         bb_push_event(BB_EV_ZOOM_DELTA, g_host.active_tab_id, 1, NULL);
         return TRUE;
@@ -741,6 +754,82 @@ static GtkWidget *bb_icon_button(const char *icon_name, const char *tooltip) {
 }
 
 /* ---------- Public C API (called from Blood extern service WebKitHost) ---------- */
+
+static void bb_get_ipc_sock_path(char *out, size_t cap) {
+    const char *home = getenv("HOME");
+    if (home && home[0]) {
+        char cache_dir[220];
+        snprintf(cache_dir, sizeof(cache_dir), "%s/.cache", home);
+        g_mkdir_with_parents(cache_dir, 0700);
+        snprintf(out, cap, "%s/.cache/blueblood.sock", home);
+    } else {
+        snprintf(out, cap, "/tmp/blueblood-%u.sock", (unsigned)getuid());
+    }
+}
+
+static gboolean on_ipc_readable(GIOChannel *src, GIOCondition cond, gpointer data) {
+    (void)src; (void)cond; (void)data;
+    if (g_host.ipc_fd < 0) return G_SOURCE_REMOVE;
+    int client = accept(g_host.ipc_fd, NULL, NULL);
+    if (client >= 0) {
+        char buf[2048];
+        ssize_t n = read(client, buf, sizeof(buf) - 1);
+        close(client);
+        if (n > 0) {
+            buf[n] = '\0';
+            while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) {
+                buf[--n] = '\0';
+            }
+            if (buf[0]) {
+                bb_push_event(BB_EV_OPEN_NEW_TAB, g_host.active_tab_id, 0, buf);
+                if (g_host.window) gtk_window_present(GTK_WINDOW(g_host.window));
+            }
+        }
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static void bb_start_ipc_listener(void) {
+    g_host.ipc_fd = -1;
+    bb_get_ipc_sock_path(g_host.ipc_path, sizeof(g_host.ipc_path));
+    unlink(g_host.ipc_path);
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return;
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", g_host.ipc_path);
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(fd, 8) != 0) {
+        close(fd);
+        return;
+    }
+    g_host.ipc_fd = fd;
+    GIOChannel *ch = g_io_channel_unix_new(fd);
+    g_host.ipc_watch_id = g_io_add_watch(ch, G_IO_IN, on_ipc_readable, NULL);
+    g_io_channel_unref(ch);
+}
+
+int32_t bb_wk_ipc_send_open(const uint8_t *url_ptr, size_t url_len) {
+    if (!url_ptr || url_len == 0) return -1;
+    char path[256];
+    bb_get_ipc_sock_path(path, sizeof(path));
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        close(fd);
+        return -1;
+    }
+    ssize_t w1 = write(fd, url_ptr, url_len);
+    ssize_t w2 = write(fd, "\n", 1);
+    close(fd);
+    return (w1 > 0 && w2 > 0) ? 0 : -1;
+}
 
 static gboolean on_idle_heartbeat(gpointer d) {
     (void)d;
@@ -875,7 +964,11 @@ int32_t bb_wk_init(
 
     gtk_box_pack_start(GTK_BOX(g_host.nav_bar), omni_wrap, TRUE, TRUE, 6);
 
-    /* Right side: ONLY Shields icon + clean ☰ Menu popover */
+    /* Right side: Agent Mode icon + Shields icon + clean ☰ Menu popover */
+    g_host.agent_btn = bb_icon_button("utilities-terminal-symbolic", "Agent Mode (Ctrl+Shift+A) — Clean Markdown, Links & YouTube Transcript");
+    g_signal_connect(g_host.agent_btn, "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)BB_EV_TOGGLE_AGENT);
+    gtk_box_pack_start(GTK_BOX(g_host.nav_bar), g_host.agent_btn, FALSE, FALSE, 0);
+
     g_host.shields_btn = bb_icon_button("security-high-symbolic", "BlueBlood Shields: ON (Ad & Tracker Blocker)");
     gtk_style_context_add_class(gtk_widget_get_style_context(g_host.shields_btn), "bb-shields-on");
     g_signal_connect(g_host.shields_btn, "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)BB_EV_TOGGLE_SHIELDS);
@@ -955,6 +1048,7 @@ int32_t bb_wk_init(
     gtk_widget_show_all(g_host.window);
     gtk_widget_hide(g_host.progress_bar);
 
+    bb_start_ipc_listener();
     g_host.initialized = true;
     g_host.running = true;
     return 0;
@@ -1377,6 +1471,15 @@ int32_t bb_wk_poll_event(
 
 void bb_wk_shutdown(void) {
     if (!g_host.initialized) return;
+    if (g_host.ipc_watch_id > 0) {
+        g_source_remove(g_host.ipc_watch_id);
+        g_host.ipc_watch_id = 0;
+    }
+    if (g_host.ipc_fd >= 0) {
+        close(g_host.ipc_fd);
+        g_host.ipc_fd = -1;
+        if (g_host.ipc_path[0]) unlink(g_host.ipc_path);
+    }
     if (g_host.heartbeat_id > 0) {
         g_source_remove(g_host.heartbeat_id);
         g_host.heartbeat_id = 0;

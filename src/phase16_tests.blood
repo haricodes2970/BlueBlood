@@ -1,0 +1,34 @@
+namespace blue_blood.phase16_tests
+
+test "Phase 16: MCP JSON extraction handles string fields and numeric/string request IDs" {
+    let req1 = "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"tools/call\",\"params\":{\"name\":\"bb_yt_transcript\",\"arguments\":{\"url\":\"https://youtu.be/jNQXAC9IVRw\"}}}"
+    assert blue_blood.cli.mcp_server.json_get_id_raw(req1) == "42"
+    assert blue_blood.cli.mcp_server.json_get_str(req1, "method") == .Some("tools/call")
+    assert blue_blood.cli.mcp_server.json_get_str(req1, "name") == .Some("bb_yt_transcript")
+    assert blue_blood.cli.mcp_server.json_get_str(req1, "url") == .Some("https://youtu.be/jNQXAC9IVRw")
+
+    let req2 = "{\"jsonrpc\":\"2.0\",\"id\":\"req-abc\",\"method\":\"initialize\"}"
+    assert blue_blood.cli.mcp_server.json_get_id_raw(req2) == "\"req-abc\""
+}
+
+test "Phase 16: Agent Mode HTML view renders low-token Markdown & YouTube Transcript cards safely" {
+    let yt_html = blue_blood.engine.internal_html.render_agent_view(
+        "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+        "[00:00] All right, so here we are in front of the elephants.",
+        .YouTubeTranscript,
+        true,
+    )
+    assert yt_html.contains("Agent Mode — YouTube Transcript")
+    assert yt_html.contains("Copy for AI")
+    assert yt_html.contains("bb-action://toggle-agent")
+    assert yt_html.contains("elephants")
+
+    let web_html = blue_blood.engine.internal_html.render_agent_view(
+        "https://blood-lang.org",
+        "# Blood\nFast & zero-GC.",
+        .Markdown,
+        false,
+    )
+    assert web_html.contains("Agent Mode — Clean Markdown")
+    assert web_html.contains("Fast &amp; zero-GC.")
+}
