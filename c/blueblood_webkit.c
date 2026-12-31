@@ -917,6 +917,36 @@ static gboolean on_ac_match_func(GtkEntryCompletion *comp, const gchar *key, Gtk
     return ok;
 }
 
+static void on_mouse_target_changed(
+    WebKitWebView *wv,
+    WebKitHitTestResult *hit,
+    guint modifiers,
+    gpointer user_data
+) {
+    (void)modifiers; (void)user_data;
+    if (!webkit_hit_test_result_context_is_link(hit)) return;
+    const char *uri = webkit_hit_test_result_get_link_uri(hit);
+    if (!uri) return;
+    const char *p = NULL;
+    if (g_str_has_prefix(uri, "https://")) p = uri + 8;
+    else if (g_str_has_prefix(uri, "http://")) p = uri + 7;
+    if (!p || !p[0]) return;
+
+    char host[128];
+    size_t i = 0;
+    while (p[i] && p[i] != '/' && p[i] != ':' && p[i] != '?' && i + 1 < sizeof(host)) {
+        host[i] = p[i];
+        i++;
+    }
+    host[i] = '\0';
+    static char last_host[128] = {0};
+    if (i >= 3 && strcmp(host, last_host) != 0) {
+        snprintf(last_host, sizeof(last_host), "%s", host);
+        WebKitWebContext *ctx = webkit_web_view_get_context(wv);
+        if (ctx) webkit_web_context_prefetch_dns(ctx, host);
+    }
+}
+
 static GtkWidget *bb_build_webview(BBTabSlot *slot) {
     WebKitWebContext *ctx = bb_get_container_context(slot->container, slot->is_private);
     WebKitUserContentManager *ucm = webkit_user_content_manager_new();
@@ -941,13 +971,10 @@ static GtkWidget *bb_build_webview(BBTabSlot *slot) {
     webkit_settings_set_enable_html5_local_storage(ws, !slot->is_private);
     webkit_settings_set_javascript_can_open_windows_automatically(ws, FALSE);
     webkit_settings_set_hardware_acceleration_policy(ws, WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS);
-    /* Modern Linux desktop UA so YouTube/Google/GitHub serve full desktop sites cleanly */
-    webkit_settings_set_user_agent(
-        ws,
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15 BlueBlood/0.03"
-    );
+    /* Use authentic native Linux WebKitGTK User-Agent (avoids Cloudflare/CDN bot challenges & slow fallbacks) */
 
     g_signal_connect(wv, "decide-policy", G_CALLBACK(on_decide_policy), (gpointer)(uintptr_t)slot->id);
+    g_signal_connect(wv, "mouse-target-changed", G_CALLBACK(on_mouse_target_changed), NULL);
     g_signal_connect(wv, "load-changed", G_CALLBACK(on_load_changed), (gpointer)(uintptr_t)slot->id);
     g_signal_connect(wv, "notify::uri", G_CALLBACK(on_uri_changed), (gpointer)(uintptr_t)slot->id);
     g_signal_connect(wv, "notify::title", G_CALLBACK(on_title_changed), (gpointer)(uintptr_t)slot->id);
@@ -1330,16 +1357,13 @@ int32_t bb_wk_init(
     g_host.root_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_container_add(GTK_CONTAINER(g_host.window), g_host.root_vbox);
 
-    /* 1. Merged CSD HeaderBar — BBB crest + connected tabs + '+' + native min/max/close on ONE top bar */
+    /* 1. Merged CSD HeaderBar — pack logo + tabs + '+' cleanly at start; empty right space = native Wayland drag bar */
     g_host.header_bar = gtk_header_bar_new();
+    gtk_header_bar_set_title(GTK_HEADER_BAR(g_host.header_bar), "");
     gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(g_host.header_bar), TRUE);
     gtk_header_bar_set_decoration_layout(GTK_HEADER_BAR(g_host.header_bar), ":minimize,maximize,close");
     gtk_header_bar_set_has_subtitle(GTK_HEADER_BAR(g_host.header_bar), FALSE);
     gtk_style_context_add_class(gtk_widget_get_style_context(g_host.header_bar), "bb-headerbar");
-
-    g_host.tab_strip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.tab_strip), "bb-tabstrip");
-    gtk_widget_set_hexpand(g_host.tab_strip, TRUE);
 
     GdkPixbuf *logo_pb = bb_make_logo_pixbuf(22);
     if (logo_pb) {
@@ -1347,27 +1371,22 @@ int32_t bb_wk_init(
         g_object_unref(logo_pb);
         gtk_style_context_add_class(gtk_widget_get_style_context(logo_img), "bb-brand-badge");
         gtk_widget_set_tooltip_text(logo_img, "BlueBlood Browser v0.05");
-        gtk_box_pack_start(GTK_BOX(g_host.tab_strip), logo_img, FALSE, FALSE, 2);
+        gtk_header_bar_pack_start(GTK_HEADER_BAR(g_host.header_bar), logo_img);
     }
 
-    GtkWidget *tab_scroll = gtk_scrolled_window_new(NULL, NULL);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(tab_scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
-    gtk_widget_set_hexpand(tab_scroll, TRUE);
-
-    GtkWidget *tab_track = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    g_host.tab_strip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    gtk_style_context_add_class(gtk_widget_get_style_context(g_host.tab_strip), "bb-tabstrip");
     g_host.tab_list_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-    gtk_box_pack_start(GTK_BOX(tab_track), g_host.tab_list_box, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(g_host.tab_strip), g_host.tab_list_box, FALSE, FALSE, 0);
 
     g_host.new_tab_btn = gtk_button_new_from_icon_name("tab-new-symbolic", GTK_ICON_SIZE_MENU);
     gtk_button_set_relief(GTK_BUTTON(g_host.new_tab_btn), GTK_RELIEF_NONE);
     gtk_style_context_add_class(gtk_widget_get_style_context(g_host.new_tab_btn), "bb-newtab-btn");
     gtk_widget_set_tooltip_text(g_host.new_tab_btn, "New Tab (Ctrl+T)");
     g_signal_connect(g_host.new_tab_btn, "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)BB_EV_NEW_TAB);
-    gtk_box_pack_start(GTK_BOX(tab_track), g_host.new_tab_btn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(g_host.tab_strip), g_host.new_tab_btn, FALSE, FALSE, 0);
 
-    gtk_container_add(GTK_CONTAINER(tab_scroll), tab_track);
-    gtk_box_pack_start(GTK_BOX(g_host.tab_strip), tab_scroll, TRUE, TRUE, 0);
-    gtk_header_bar_set_custom_title(GTK_HEADER_BAR(g_host.header_bar), g_host.tab_strip);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(g_host.header_bar), g_host.tab_strip);
     gtk_window_set_titlebar(GTK_WINDOW(g_host.window), g_host.header_bar);
 
     /* 2. Minimal Navigation Bar + Unified Capsule Omnibox + Shields Icon + Menu Popover */

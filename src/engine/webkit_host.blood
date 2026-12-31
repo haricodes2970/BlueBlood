@@ -236,25 +236,45 @@ priv fn persist_hybrid_settings(mut s: blue_blood.shell.BrowserState) needs { st
     }
 }
 
-priv fn persist_hybrid_visit(
+priv fn persist_hybrid_visit_fast(
+    move db_opt: Option<bsqlite.Database>,
     mut s: blue_blood.shell.BrowserState,
     container: blue_blood.tabs.ContainerKind,
     url: str,
     title: str,
-) needs { std.sys.Fs, std.sys.Clock } {
-    if s.profile_db_path.is_empty() || url.starts_with("blood://") || !blue_blood.containers.allows_disk_persistence(container) {
-        return
+) -> Option<bsqlite.Database> needs { std.sys.Fs, std.sys.Clock } {
+    if url.starts_with("blood://") || !blue_blood.containers.allows_disk_persistence(container) {
+        return move db_opt
     }
     let now_ms = (std.sys.Clock.now() / 1_000_000).to_i64()
-    if (try blue_blood.storage.db.open_and_migrate(s.profile_db_path)) is .Ok(conn) {
-        if (try blue_blood.storage.history.record_visit(mut conn, container, url, title, now_ms)) is .Err(_) {
-            s.status_note = "History sync warning"
+    let out_db: Option<bsqlite.Database> = match move db_opt {
+        .Some(conn) => {
+            if (try blue_blood.storage.history.record_visit(mut conn, container, url, title, now_ms)) is .Err(_) {
+                s.status_note = "History sync warning"
+            }
+            .Some(move conn)
         }
-        if (try blue_blood.storage.history.search_history(mut conn, "", 50)) is .Ok(rows) {
-            s.persistent_history = move rows
-        }
-        conn.close()
+        .None => .None
     }
+    // Update in-memory history list without re-querying SQLite on the UI thread.
+    let exists = for i in 0..s.persistent_history.len() {
+        if s.persistent_history[i].url == url {
+            s.persistent_history[i].visit_count += 1
+            s.persistent_history[i].last_visited_ms = now_ms
+            break true
+        }
+    } else {
+        false
+    }
+    if !exists {
+        s.persistent_history.push(blue_blood.storage.history.HistoryRecord {
+            url: url.clone()
+            title: title.clone()
+            visit_count: 1
+            last_visited_ms: now_ms
+        })
+    }
+    move out_db
 }
 
 priv fn persist_hybrid_bookmark(
@@ -654,6 +674,15 @@ pub fn run_hybrid_window(
         ev_buf.push(0u8)
     }
 
+    let db_opt: Option<bsqlite.Database> = if !state.profile_db_path.is_empty() {
+        match (try blue_blood.storage.db.open_and_migrate(state.profile_db_path)) {
+            .Ok(c) => .Some(move c)
+            .Err(_) => .None
+        }
+    } else {
+        .None
+    }
+
     let last_sweep_ns = std.sys.Clock.now()
     let running = true
     while running {
@@ -820,33 +849,33 @@ pub fn run_hybrid_window(
                 }
             } else if ev_kind == EV_URI_CHANGED {
                 if !ev_str.is_empty() && find_tab_idx(state, ev_tab) is .Some(tix) {
+                    let changed = state.tabs.tabs[tix].url != ev_str
                     if !ev_str.starts_with("blood://") {
                         state.tabs.tabs[tix].url = ev_str.clone()
                         state.tabs.tabs[tix].kind = .HttpUrl { secure: ev_str.starts_with("https://") }
-                        let ttitle = state.tabs.tabs[tix].title.clone()
-                        let c = state.tabs.tabs[tix].container
-                        persist_hybrid_visit(mut state, c, ev_str, ttitle)
-                        sync_autocomplete(state)
+                        if changed {
+                            let ttitle = state.tabs.tabs[tix].title.clone()
+                            let c = state.tabs.tabs[tix].container
+                            db_opt = persist_hybrid_visit_fast(move db_opt, mut state, c, ev_str, ttitle)
+                        }
                     }
                     if tix == state.tabs.active_index {
                         state.omnibox_text = state.tabs.active_url()
-                        state.status_note = "Loaded ${state.omnibox_text}"
                         sync_chrome_and_omnibox(state)
                     }
                 }
             } else if ev_kind == EV_TITLE_CHANGED {
                 if !ev_str.is_empty() && find_tab_idx(state, ev_tab) is .Some(tix) {
                     state.tabs.tabs[tix].title = ev_str.clone()
-                    let u = state.tabs.tabs[tix].url.clone()
-                    let c = state.tabs.tabs[tix].container
-                    persist_hybrid_visit(mut state, c, u, ev_str)
-                    sync_chrome_and_omnibox(state)
+                    let t_bytes: [u8] = ev_str
+                    let _ = blue_blood.engine.webkit_ffi.WebKitHost.set_tab_meta(
+                        ev_tab,
+                        t_bytes,
+                        state.tabs.tabs[tix].status is .Discarded,
+                    )
                 }
             } else if ev_kind == EV_LOAD_PROGRESS {
-                if ev_tab == active_tab_id(state) && ev_flag >= 100 {
-                    state.status_note = "Ready — ${state.tabs.active_url()}"
-                    sync_chrome_and_omnibox(state)
-                }
+                ()
             } else if ev_kind == EV_INTERNAL_ACTION {
                 handle_internal_action(mut state, ev_str)
             } else if ev_kind == EV_DOWNLOAD_EVENT {
@@ -872,7 +901,15 @@ pub fn run_hybrid_window(
         }
     }
 
-    persist_hybrid_session(mut state)
+    match move db_opt {
+        .Some(conn) => {
+            if (try blue_blood.storage.session.save_session(mut conn, state.tabs)) is .Err(_) {
+                state.status_note = "Session save warning"
+            }
+            conn.close()
+        }
+        .None => persist_hybrid_session(mut state)
+    }
     blue_blood.engine.webkit_ffi.WebKitHost.shutdown()
     0
 }

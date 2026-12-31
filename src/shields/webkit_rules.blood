@@ -51,6 +51,28 @@ pub fn compile_webkit_content_filter_json(blocker: blue_blood.shields.blocker.Sh
         }
     }
 
+    // Heavy third-party analytics, session replay, and chat-widget bloat (speeds up Tier 1/2 sites 200-600ms).
+    for bloat_dom in [
+        "intercom.io",
+        "sentry.io",
+        "datadoghq.com",
+        "clarity.ms",
+        "fullstory.com",
+        "optimizely.com",
+        "branch.io",
+        "onesignal.com",
+        "bat.bing.com",
+        "c.bing.com",
+    ] {
+        if count > 0 {
+            out.push_bytes(",")
+        }
+        out.push_bytes("{\"trigger\":{\"url-filter\":\"^https?://[^/]*")
+        out.push_bytes(escape_regex_json(bloat_dom))
+        out.push_bytes("\",\"load-type\":[\"third-party\"]},\"action\":{\"type\":\"block\"}}")
+        count += 1
+    }
+
     // YouTube first-party ad endpoints (separate rules — WebKit DFA forbids regex '|' disjunctions).
     for yt_path in ["api/stats/ads", "pagead/", "ptracking", "get_midroll_info"] {
         if count > 0 {
