@@ -26,6 +26,7 @@ const EV_REOPEN_CLOSED: i32 = 22
 const EV_DOWNLOAD_EVENT: i32 = 23
 const EV_TOGGLE_PERF: i32 = 24
 const EV_TOGGLE_AGENT: i32 = 25
+const EV_CYCLE_RAM_BUDGET: i32 = 26
 
 priv fn container_to_i32(c: blue_blood.tabs.ContainerKind) -> i32 {
     match c {
@@ -191,6 +192,7 @@ priv fn persist_hybrid_settings(mut s: blue_blood.shell.BrowserState) needs { st
             https_first: s.https_upgrader.enabled
             home_url: s.tabs.home_url.clone()
             minimal_mode: s.minimal_mode
+            ram_budget_pct: s.ram_budget_pct
             home_bg_url: s.home_bg_url.clone()
             home_shortcuts: s.home_shortcuts.clone()
         }
@@ -332,22 +334,49 @@ priv fn sleep_background_tabs_hybrid(
     sync_chrome_and_omnibox(s)
 }
 
+priv fn next_ram_budget_pct(cur: u8) -> u8 {
+    if cur < 15 {
+        15u8
+    } else if cur < 25 {
+        25u8
+    } else if cur < 35 {
+        35u8
+    } else if cur < 50 {
+        50u8
+    } else {
+        5u8
+    }
+}
+
 priv fn toggle_perf_mode(
     mut s: blue_blood.shell.BrowserState,
 ) needs { blue_blood.engine.webkit_ffi.WebKitHost, std.sys.Fs } {
     s.minimal_mode = !s.minimal_mode
-    s.discarder.preset = if s.minimal_mode { .OneMin } else { .FiveMin }
-    let _ = blue_blood.engine.webkit_ffi.WebKitHost.set_perf_mode(s.minimal_mode)
+    s.ram_budget_pct = if s.minimal_mode { 5u8 } else { 35u8 }
+    s.discarder.preset = if s.minimal_mode { .OneMin } else { .Off }
+    let _ = blue_blood.engine.webkit_ffi.WebKitHost.set_perf_mode(s.minimal_mode, s.ram_budget_pct.to_i32())
     persist_hybrid_settings(mut s)
     s.status_note = if s.minimal_mode {
-        "Minimal Mode (180MB cap, 1m Auto-Sleep)"
+        "Min Mode (${s.ram_budget_pct}% RAM, 1m Auto-Sleep)"
     } else {
-        "Full Mode (600MB cap, Multi-Process)"
+        "Max Speed Mode (${s.ram_budget_pct}% RAM, Full Cache)"
     }
     let idx = s.tabs.active_index
     if idx < s.tabs.tabs.len() && (s.tabs.tabs[idx].kind is .Internal { .. }) {
         load_tab_in_webkit(s, idx)
     }
+    sync_chrome_and_omnibox(s)
+}
+
+priv fn cycle_ram_budget(
+    mut s: blue_blood.shell.BrowserState,
+) needs { blue_blood.engine.webkit_ffi.WebKitHost, std.sys.Fs } {
+    s.ram_budget_pct = next_ram_budget_pct(s.ram_budget_pct)
+    s.minimal_mode = s.ram_budget_pct <= 15u8
+    s.discarder.preset = if s.minimal_mode { .OneMin } else { .Off }
+    let _ = blue_blood.engine.webkit_ffi.WebKitHost.set_perf_mode(s.minimal_mode, s.ram_budget_pct.to_i32())
+    persist_hybrid_settings(mut s)
+    s.status_note = "RAM Budget: ${s.ram_budget_pct}%"
     sync_chrome_and_omnibox(s)
 }
 
@@ -554,7 +583,15 @@ pub fn run_hybrid_window(
     let title = "BlueBlood Browser v0.04"
     let t_bytes: [u8] = title
     let p_bytes: [u8] = profile_dir
-    let rc = blue_blood.engine.webkit_ffi.WebKitHost.init_host(t_bytes, 1280, 820, state.dark_mode, state.minimal_mode, p_bytes)
+    let rc = blue_blood.engine.webkit_ffi.WebKitHost.init_host(
+        t_bytes,
+        1280,
+        820,
+        state.dark_mode,
+        state.minimal_mode,
+        state.ram_budget_pct.to_i32(),
+        p_bytes,
+    )
     if rc != 0 {
         return 1
     }
@@ -723,6 +760,8 @@ pub fn run_hybrid_window(
                 toggle_perf_mode(mut state)
             } else if ev_kind == EV_TOGGLE_AGENT {
                 toggle_agent_mode(mut state)
+            } else if ev_kind == EV_CYCLE_RAM_BUDGET {
+                cycle_ram_budget(mut state)
             } else if ev_kind == EV_CYCLE_SEARCH {
                 handle_internal_action(mut state, "bb-action://cycle-search")
             } else if ev_kind == EV_SLEEP_BG {

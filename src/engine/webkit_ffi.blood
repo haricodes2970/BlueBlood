@@ -8,10 +8,11 @@ pub extern service WebKitHost {
         height: i32,
         dark_mode: bool,
         minimal_mode: bool,
+        ram_budget_pct: i32,
         profile_dir: [u8],
     ) -> i32 = "bb_wk_init"
 
-    fn set_perf_mode(minimal_mode: bool) -> i32 = "bb_wk_set_perf_mode"
+    fn set_perf_mode(minimal_mode: bool, ram_budget_pct: i32) -> i32 = "bb_wk_set_perf_mode"
     fn ipc_send_open(url: [u8]) -> i32 = "bb_wk_ipc_send_open"
 
     fn create_tab(tab_id: u64, container: i32, is_private: bool) -> i32 = "bb_wk_create_tab"

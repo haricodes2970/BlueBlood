@@ -11,6 +11,7 @@ pub struct AppSettings {
     pub https_first: bool
     pub home_url: str
     pub minimal_mode: bool = true
+    pub ram_budget_pct: u8 = 5
     pub home_bg_url: str = ""
     pub home_shortcuts: str = ""
 }
@@ -33,8 +34,31 @@ pub fn AppSettings.defaults() -> AppSettings {
         https_first: true
         home_url: "blood://newtab"
         minimal_mode: true
+        ram_budget_pct: 5
         home_bg_url: ""
         home_shortcuts: ""
+    }
+}
+
+priv fn parse_u8_clamped(s: str, fallback: u8) -> u8 {
+    let clean = s.trim()
+    if clean.is_empty() {
+        return fallback
+    }
+    let acc: u64 = 0
+    for i in 0..clean.len() {
+        let b = clean.byte(i)
+        if b < '0' || b > '9' {
+            return fallback
+        }
+        acc = (acc * 10) + (b - '0').to_u64()
+    }
+    if acc < 5 {
+        5u8
+    } else if acc > 50 {
+        50u8
+    } else {
+        acc.to_u8()
     }
 }
 
@@ -104,6 +128,7 @@ pub fn save_app_settings(mut db: bsqlite.Database, cfg: AppSettings) needs { std
     let home = if cfg.home_url.trim().is_empty() { "blood://newtab" } else { cfg.home_url.trim() }
     upsert_kv(mut db, "home_url", home)?
     upsert_kv(mut db, "minimal_mode", bool_to_str(cfg.minimal_mode))?
+    upsert_kv(mut db, "ram_budget_pct", "${cfg.ram_budget_pct}")?
     upsert_kv(mut db, "home_bg_url", cfg.home_bg_url.trim())?
     upsert_kv(mut db, "home_shortcuts", cfg.home_shortcuts)?
 }
@@ -128,6 +153,7 @@ pub fn load_app_settings(mut db: bsqlite.Database) -> AppSettings needs { std.sy
                 }
             }
             "minimal_mode" => cfg.minimal_mode = str_to_bool(v, cfg.minimal_mode)
+            "ram_budget_pct" => cfg.ram_budget_pct = parse_u8_clamped(v, cfg.ram_budget_pct)
             "home_bg_url" => cfg.home_bg_url = v.trim()
             "home_shortcuts" => cfg.home_shortcuts = v
             _ => ()

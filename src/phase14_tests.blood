@@ -12,6 +12,7 @@ test "Phase 14: SQLite persists Minimal/Full mode, custom shortcuts, and homepag
             assert cfg.idle_preset == .OneMin
 
             cfg.minimal_mode = false
+            cfg.ram_budget_pct = 35u8
             cfg.home_bg_url = "file:///home/hari007/Pictures/sapphire.jpg"
             cfg.home_shortcuts = "YouTube|https://www.youtube.com\nGmail|https://mail.google.com"
             blue_blood.storage.settings.save_app_settings(mut db, cfg)?
@@ -21,6 +22,7 @@ test "Phase 14: SQLite persists Minimal/Full mode, custom shortcuts, and homepag
         defer db2.close()
         let loaded = blue_blood.storage.settings.load_app_settings(mut db2)?
         assert !loaded.minimal_mode
+        assert loaded.ram_budget_pct == 35u8
         assert loaded.home_bg_url == "file:///home/hari007/Pictures/sapphire.jpg"
         assert loaded.home_shortcuts.contains("Gmail|https://mail.google.com")
     }

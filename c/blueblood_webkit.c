@@ -49,7 +49,8 @@ enum {
     BB_EV_REOPEN_CLOSED   = 22,
     BB_EV_DOWNLOAD_EVENT  = 23,
     BB_EV_TOGGLE_PERF     = 24,
-    BB_EV_TOGGLE_AGENT    = 25
+    BB_EV_TOGGLE_AGENT    = 25,
+    BB_EV_CYCLE_RAM       = 26
 };
 
 #define BB_MAX_EVENTS 256
@@ -83,6 +84,8 @@ typedef struct {
     bool              running;
     bool              dark_mode;
     bool              minimal_mode;
+    int32_t           ram_budget_pct;
+    uint32_t          total_ram_mb;
     bool              shields_enabled;
     bool              updating_omnibox;
     guint             heartbeat_id;
@@ -102,11 +105,13 @@ typedef struct {
     GtkWidget        *omnibox;
     GtkWidget        *star_btn;
     GtkWidget        *star_icon;
+    GtkWidget        *perf_pill_btn;
     GtkWidget        *agent_btn;
     GtkWidget        *shields_btn;
     GtkWidget        *menu_btn;
     GtkWidget        *menu_popover;
     GtkWidget        *mode_btn;
+    GtkWidget        *ram_btn;
     GtkWidget        *search_btn;
     GtkWidget        *theme_btn;
     GtkWidget        *bm_bar;
@@ -227,6 +232,10 @@ static const char *BB_CSS_DARK =
     ".bb-navbar { background-color: #111B2E; padding: 6px 10px; border-bottom: 1px solid #1C2B47; }"
     ".bb-icon-btn { background: transparent; color: #CBD5E1; border: none; border-radius: 999px; padding: 5px; min-height: 30px; min-width: 30px; box-shadow: none; }"
     ".bb-icon-btn:hover { background-color: rgba(148,163,184,0.14); color: #FFFFFF; }"
+    ".bb-perf-min { background-color: rgba(148,163,184,0.12); color: #94A3B8; border: 1px solid #1E2D4A; border-radius: 999px; padding: 2px 10px; min-height: 26px; font-size: 11.5px; font-weight: 600; box-shadow: none; }"
+    ".bb-perf-min:hover { background-color: rgba(148,163,184,0.20); color: #E2E8F0; }"
+    ".bb-perf-max { background-color: rgba(59,130,246,0.22); color: #93C5FD; border: 1px solid #3B82F6; border-radius: 999px; padding: 2px 10px; min-height: 26px; font-size: 11.5px; font-weight: 700; box-shadow: none; }"
+    ".bb-perf-max:hover { background-color: rgba(59,130,246,0.32); color: #FFFFFF; }"
     ".bb-shields-on { color: #60A5FA; }"
     ".bb-shields-on:hover { background-color: rgba(59,130,246,0.18); color: #93C5FD; }"
     ".bb-shields-off { color: #F87171; }"
@@ -274,6 +283,10 @@ static const char *BB_CSS_LIGHT =
     ".bb-navbar { background-color: #FFFFFF; padding: 6px 10px; border-bottom: 1px solid #E2E8F0; }"
     ".bb-icon-btn { background: transparent; color: #334155; border: none; border-radius: 999px; padding: 5px; min-height: 30px; min-width: 30px; box-shadow: none; }"
     ".bb-icon-btn:hover { background-color: #EFF4FB; color: #0F172A; }"
+    ".bb-perf-min { background-color: #F1F5FA; color: #475569; border: 1px solid #D5E0F0; border-radius: 999px; padding: 2px 10px; min-height: 26px; font-size: 11.5px; font-weight: 600; box-shadow: none; }"
+    ".bb-perf-min:hover { background-color: #E2ECFA; color: #0F172A; }"
+    ".bb-perf-max { background-color: #DBEAFE; color: #1D4ED8; border: 1px solid #3B82F6; border-radius: 999px; padding: 2px 10px; min-height: 26px; font-size: 11.5px; font-weight: 700; box-shadow: none; }"
+    ".bb-perf-max:hover { background-color: #BFDBFE; color: #1E3A8A; }"
     ".bb-shields-on { color: #2563EB; }"
     ".bb-shields-on:hover { background-color: #DBEAFE; color: #1D4ED8; }"
     ".bb-shields-off { color: #DC2626; }"
@@ -311,36 +324,87 @@ static void bb_apply_theme_css(bool dark) {
 
 /* ---------- WebKit Contexts (Container Isolation) ---------- */
 
-static void bb_apply_perf_profile(bool minimal) {
-    g_host.minimal_mode = minimal;
-    WebKitMemoryPressureSettings *mps = webkit_memory_pressure_settings_new();
-    if (minimal) {
-        webkit_memory_pressure_settings_set_memory_limit(mps, 180);
-        webkit_memory_pressure_settings_set_strict_threshold(mps, 0.70);
-        webkit_memory_pressure_settings_set_conservative_threshold(mps, 0.45);
-        webkit_memory_pressure_settings_set_poll_interval(mps, 5.0);
-    } else {
-        webkit_memory_pressure_settings_set_memory_limit(mps, 600);
-        webkit_memory_pressure_settings_set_strict_threshold(mps, 0.85);
-        webkit_memory_pressure_settings_set_conservative_threshold(mps, 0.65);
-        webkit_memory_pressure_settings_set_poll_interval(mps, 10.0);
+static uint32_t bb_detect_total_ram_mb(void) {
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return 4096;
+    char line[128];
+    uint64_t kb = 0;
+    while (fgets(line, sizeof(line), f)) {
+        if (sscanf(line, "MemTotal: %llu kB", (unsigned long long *)&kb) == 1) break;
     }
+    fclose(f);
+    uint32_t mb = (uint32_t)(kb / 1024);
+    return mb >= 1024 ? mb : 4096;
+}
+
+static uint32_t bb_compute_budget_mb(int32_t pct) {
+    if (pct < 5) pct = 5;
+    if (pct > 50) pct = 50;
+    uint32_t total = g_host.total_ram_mb > 0 ? g_host.total_ram_mb : 4096;
+    uint32_t mb = (uint32_t)(((uint64_t)total * (uint64_t)pct) / 100);
+    if (mb < 320) mb = 320;
+    if (mb > 8192) mb = 8192;
+    return mb;
+}
+
+static void bb_apply_perf_profile(bool minimal, int32_t pct) {
+    if (pct < 5) pct = 5;
+    if (pct > 50) pct = 50;
+    g_host.minimal_mode = minimal;
+    g_host.ram_budget_pct = pct;
+    uint32_t limit_mb = bb_compute_budget_mb(pct);
+
+    WebKitMemoryPressureSettings *mps = webkit_memory_pressure_settings_new();
+    webkit_memory_pressure_settings_set_memory_limit(mps, limit_mb);
+    webkit_memory_pressure_settings_set_strict_threshold(mps, 0.85);
+    webkit_memory_pressure_settings_set_conservative_threshold(mps, 0.65);
+    webkit_memory_pressure_settings_set_poll_interval(mps, 10.0);
     webkit_website_data_manager_set_memory_pressure_settings(mps);
     webkit_memory_pressure_settings_free(mps);
 
+    /* Min keeps disk HTTP cache (DOCUMENT_BROWSER) for fast repeat loads; Max uses full RAM cache (WEB_BROWSER) */
     WebKitCacheModel cm = minimal
-        ? WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER
+        ? WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER
         : WEBKIT_CACHE_MODEL_WEB_BROWSER;
     for (int i = 0; i < BB_CONTAINERS; i++) {
         if (g_host.contexts[i]) {
             webkit_web_context_set_cache_model(g_host.contexts[i], cm);
         }
     }
+
+    char tip[128];
+    snprintf(
+        tip, sizeof(tip),
+        "%s (%d%% RAM = %u MB cap) — click to switch Min / Max",
+        minimal ? "Min Mode (Low-RAM)" : "Max Speed Mode",
+        pct, limit_mb
+    );
+    if (g_host.perf_pill_btn) {
+        gtk_button_set_label(GTK_BUTTON(g_host.perf_pill_btn), minimal ? "Min" : "Max");
+        gtk_widget_set_tooltip_text(g_host.perf_pill_btn, tip);
+        GtkStyleContext *sc = gtk_widget_get_style_context(g_host.perf_pill_btn);
+        if (minimal) {
+            gtk_style_context_add_class(sc, "bb-perf-min");
+            gtk_style_context_remove_class(sc, "bb-perf-max");
+        } else {
+            gtk_style_context_add_class(sc, "bb-perf-max");
+            gtk_style_context_remove_class(sc, "bb-perf-min");
+        }
+    }
     if (g_host.mode_btn) {
         gtk_button_set_label(
             GTK_BUTTON(g_host.mode_btn),
-            minimal ? "Mode: Minimal (Low-RAM)" : "Mode: Full (Full Power)"
+            minimal ? "Mode: Min (Low-RAM)" : "Mode: Max (Fastest)"
         );
+    }
+    if (g_host.ram_btn) {
+        char rbuf[64];
+        if (limit_mb >= 1024) {
+            snprintf(rbuf, sizeof(rbuf), "RAM Budget: %d%% (%.1f GB)", pct, (double)limit_mb / 1024.0);
+        } else {
+            snprintf(rbuf, sizeof(rbuf), "RAM Budget: %d%% (%u MB)", pct, limit_mb);
+        }
+        gtk_button_set_label(GTK_BUTTON(g_host.ram_btn), rbuf);
     }
 }
 
@@ -373,14 +437,14 @@ static WebKitWebContext *bb_get_container_context(int32_t container, bool is_pri
         );
     }
 
-    bb_apply_perf_profile(g_host.minimal_mode);
+    bb_apply_perf_profile(g_host.minimal_mode, g_host.ram_budget_pct);
 
     WebKitWebContext *ctx = webkit_web_context_new_with_website_data_manager(dm);
     g_object_unref(dm);
 
     webkit_web_context_set_cache_model(
         ctx,
-        g_host.minimal_mode ? WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER : WEBKIT_CACHE_MODEL_WEB_BROWSER
+        g_host.minimal_mode ? WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER : WEBKIT_CACHE_MODEL_WEB_BROWSER
     );
     webkit_web_context_set_process_model(ctx, WEBKIT_PROCESS_MODEL_MULTIPLE_SECONDARY_PROCESSES);
 
@@ -477,11 +541,14 @@ static GtkWidget *on_create_webview(WebKitWebView *wv, WebKitNavigationAction *a
     return NULL;
 }
 
-/* Lightweight YouTube ad-skipper script injected when Shields is ON */
+/* Zero-boot-overhead YouTube ad-skipper: only active on /watch pages, throttled via rAF */
 static const char *BB_YT_ADBLOCK_JS =
     "(function(){"
     "if(!/\\.youtube\\.com$/i.test(location.hostname))return;"
+    "var pending=false;"
     "function sweep(){"
+    "  pending=false;"
+    "  if(location.pathname!=='/watch')return;"
     "  var p=document.querySelector('.html5-video-player');"
     "  if(!p)return;"
     "  if(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting')){"
@@ -491,8 +558,9 @@ static const char *BB_YT_ADBLOCK_JS =
     "    if(btn)btn.click();"
     "  }"
     "}"
-    "new MutationObserver(sweep).observe(document.documentElement,{childList:true,subtree:true});"
-    "sweep();"
+    "function sched(){if(!pending&&location.pathname==='/watch'){pending=true;requestAnimationFrame(sweep);}}"
+    "window.addEventListener('yt-navigate-finish',sched);"
+    "setInterval(sched,800);"
     "})();";
 
 static void bb_attach_shields_to_ucm(WebKitUserContentManager *ucm) {
@@ -511,6 +579,21 @@ static void bb_attach_shields_to_ucm(WebKitUserContentManager *ucm) {
     );
     webkit_user_content_manager_add_script(ucm, ys);
     webkit_user_script_unref(ys);
+}
+
+static void on_load_changed(WebKitWebView *wv, WebKitLoadEvent ev, gpointer user_data) {
+    (void)user_data;
+    static gint64 t_start = 0;
+    if (!getenv("BLUEBLOOD_BENCH_LOAD")) return;
+    const char *uri = webkit_web_view_get_uri(wv);
+    if (!uri || g_str_has_prefix(uri, "https://blueblood.home/") || g_str_has_prefix(uri, "about:")) return;
+    if (ev == WEBKIT_LOAD_STARTED) {
+        t_start = g_get_monotonic_time();
+    } else if (ev == WEBKIT_LOAD_COMMITTED && t_start > 0) {
+        fprintf(stderr, "[BENCH] COMMITTED %s in %.2f s\n", uri, (double)(g_get_monotonic_time() - t_start) / 1e6);
+    } else if (ev == WEBKIT_LOAD_FINISHED && t_start > 0) {
+        fprintf(stderr, "[BENCH] FINISHED  %s in %.2f s\n", uri, (double)(g_get_monotonic_time() - t_start) / 1e6);
+    }
 }
 
 static GtkWidget *bb_build_webview(BBTabSlot *slot) {
@@ -544,6 +627,7 @@ static GtkWidget *bb_build_webview(BBTabSlot *slot) {
     );
 
     g_signal_connect(wv, "decide-policy", G_CALLBACK(on_decide_policy), (gpointer)(uintptr_t)slot->id);
+    g_signal_connect(wv, "load-changed", G_CALLBACK(on_load_changed), (gpointer)(uintptr_t)slot->id);
     g_signal_connect(wv, "notify::uri", G_CALLBACK(on_uri_changed), (gpointer)(uintptr_t)slot->id);
     g_signal_connect(wv, "notify::title", G_CALLBACK(on_title_changed), (gpointer)(uintptr_t)slot->id);
     g_signal_connect(wv, "notify::estimated-load-progress", G_CALLBACK(on_load_progress), (gpointer)(uintptr_t)slot->id);
@@ -841,6 +925,7 @@ int32_t bb_wk_init(
     int32_t width, int32_t height,
     bool dark_mode,
     bool minimal_mode,
+    int32_t ram_budget_pct,
     const uint8_t *profile_ptr, size_t profile_len
 ) {
     memset(&g_host, 0, sizeof(g_host));
@@ -854,6 +939,8 @@ int32_t bb_wk_init(
     g_host.profile_dir = bb_dup_slice(profile_ptr, profile_len);
     g_host.dark_mode = dark_mode;
     g_host.minimal_mode = minimal_mode;
+    g_host.ram_budget_pct = (ram_budget_pct >= 5 && ram_budget_pct <= 50) ? ram_budget_pct : (minimal_mode ? 5 : 35);
+    g_host.total_ram_mb = bb_detect_total_ram_mb();
     g_host.shields_enabled = true;
     /* Single 2s idle heartbeat for Blood Auto-Sleep checks; input wakes epoll in 0ms */
     g_host.heartbeat_id = g_timeout_add_seconds(2, on_idle_heartbeat, NULL);
@@ -964,7 +1051,16 @@ int32_t bb_wk_init(
 
     gtk_box_pack_start(GTK_BOX(g_host.nav_bar), omni_wrap, TRUE, TRUE, 6);
 
-    /* Right side: Agent Mode icon + Shields icon + clean ☰ Menu popover */
+    /* Right side: Min/Max pill toggle + Agent Mode icon + Shields icon + clean ☰ Menu popover */
+    g_host.perf_pill_btn = gtk_button_new_with_label(minimal_mode ? "Min" : "Max");
+    gtk_button_set_relief(GTK_BUTTON(g_host.perf_pill_btn), GTK_RELIEF_NONE);
+    gtk_style_context_add_class(
+        gtk_widget_get_style_context(g_host.perf_pill_btn),
+        minimal_mode ? "bb-perf-min" : "bb-perf-max"
+    );
+    g_signal_connect(g_host.perf_pill_btn, "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)BB_EV_TOGGLE_PERF);
+    gtk_box_pack_start(GTK_BOX(g_host.nav_bar), g_host.perf_pill_btn, FALSE, FALSE, 2);
+
     g_host.agent_btn = bb_icon_button("utilities-terminal-symbolic", "Agent Mode (Ctrl+Shift+A) — Clean Markdown, Links & YouTube Transcript");
     g_signal_connect(g_host.agent_btn, "clicked", G_CALLBACK(on_simple_btn), (gpointer)(intptr_t)BB_EV_TOGGLE_AGENT);
     gtk_box_pack_start(GTK_BOX(g_host.nav_bar), g_host.agent_btn, FALSE, FALSE, 0);
@@ -996,9 +1092,14 @@ int32_t bb_wk_init(
     gtk_box_pack_start(GTK_BOX(m_box), sep1, FALSE, FALSE, 2);
 
     g_host.mode_btn = bb_make_menu_btn(
-        minimal_mode ? "Mode: Minimal (Low-RAM)" : "Mode: Full (Full Power)",
+        minimal_mode ? "Mode: Min (Low-RAM)" : "Mode: Max (Fastest)",
         G_CALLBACK(on_menu_event_btn),
         (gpointer)(intptr_t)BB_EV_TOGGLE_PERF
+    );
+    g_host.ram_btn = bb_make_menu_btn(
+        "RAM Budget: 5%",
+        G_CALLBACK(on_menu_event_btn),
+        (gpointer)(intptr_t)BB_EV_CYCLE_RAM
     );
     g_host.search_btn = bb_make_menu_btn("Search: Google", G_CALLBACK(on_menu_event_btn), (gpointer)(intptr_t)BB_EV_CYCLE_SEARCH);
     g_host.theme_btn = bb_make_menu_btn(
@@ -1007,6 +1108,7 @@ int32_t bb_wk_init(
         (gpointer)(intptr_t)BB_EV_TOGGLE_THEME
     );
     gtk_box_pack_start(GTK_BOX(m_box), g_host.mode_btn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(m_box), g_host.ram_btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(m_box), g_host.search_btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(m_box), g_host.theme_btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(m_box), bb_make_menu_btn("Sleep Background Tabs", G_CALLBACK(on_menu_event_btn), (gpointer)(intptr_t)BB_EV_SLEEP_BG), FALSE, FALSE, 0);
@@ -1048,6 +1150,7 @@ int32_t bb_wk_init(
     gtk_widget_show_all(g_host.window);
     gtk_widget_hide(g_host.progress_bar);
 
+    bb_apply_perf_profile(g_host.minimal_mode, g_host.ram_budget_pct);
     bb_start_ipc_listener();
     g_host.initialized = true;
     g_host.running = true;
@@ -1415,9 +1518,9 @@ int32_t bb_wk_set_zoom(uint64_t tab_id, int32_t zoom_pct) {
     return 0;
 }
 
-int32_t bb_wk_set_perf_mode(bool minimal_mode) {
+int32_t bb_wk_set_perf_mode(bool minimal_mode, int32_t ram_budget_pct) {
     if (!g_host.initialized) return -1;
-    bb_apply_perf_profile(minimal_mode);
+    bb_apply_perf_profile(minimal_mode, ram_budget_pct);
     return 0;
 }
 
